@@ -4,6 +4,7 @@ import {
   LayoutDashboard, Building2, Landmark, Clipboard,
   Users, ScrollText, X, LogOut, Egg, FileText, Tag, Leaf, ListTodo, ChefHat, Activity, Bitcoin, Wallet, PiggyBank, Bot, Shield, UserCog, Wrench, Calculator,
   ChevronDown, Star, MessageSquare, Cpu, Rocket, Kanban, PhoneCall, TrendingUp, ChartLine, Clapperboard,
+  Briefcase,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { fetchAllRecords, DOCS_BASE_ID } from '../lib/airtable'
@@ -13,6 +14,7 @@ import { useChannelList } from '../hooks/useMessages'
 import toast from 'react-hot-toast'
 
 const adminItems = [
+  { to: '/jobs', icon: Briefcase, label: 'Job Search' },
   { to: '/local-ai', icon: Cpu, label: 'Local AI' },
   { to: '/admin/users', icon: Users, label: 'Users' },
   { to: '/admin/logs', icon: ScrollText, label: 'Access Logs' },
