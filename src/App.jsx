@@ -55,6 +55,7 @@ import Insurance from './pages/Insurance'
 import Fleet from './pages/Fleet'
 import FleetDetail from './pages/FleetDetail'
 import FleetMaintenance from './pages/FleetMaintenance'
+import JobSearch from './pages/JobSearch'
 import LocalAI from './pages/LocalAI'
 import RankExpand from './pages/RankExpand'
 import Workstreams from './pages/Workstreams'
@@ -178,6 +179,7 @@ export default function App() {
                 </AdminRoute>
               }
             />
+            <Route path="jobs" element={<AdminRoute><ErrorBoundary><JobSearch /></ErrorBoundary></AdminRoute>} />
           </Route>
           <Route path="maintenance-request" element={<MaintenanceSubmit />} />
           <Route path="share/:token" element={<WorkstreamShare />} />

@@ -47,6 +47,7 @@ const BASE_RULES: Record<string, BaseRule> = {
   appYVLCn1NVLevdry: { name: 'Shep Portal - Tasks',    any: ['can_view_tasks', 'can_view_workstreams', 'can_view_triage'] },
   appPKrIVr569rWySg: { name: 'Recipes',                any: ['can_view_recipes'] },
   appp0qWrN24f8wqho: { name: 'Backlog',                any: ['can_view_backlog', 'can_view_triage'] },
+  appTKrK6g1IeVFEm0: { name: 'Job Search',             any: [], enforced: true },
   appp0rx0SV1WuIUrh: { name: 'Rank Expand',            any: [] },
   appFuesAtBoOkMMB1: { name: 'YouTube Pipeline',       any: ['can_view_youtube'] },
 }
