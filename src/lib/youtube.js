@@ -78,6 +78,9 @@ export const F = {
     inspiredBy: 'fldUTgdl23z0AZm9S',       // Inspired By
     sources: 'fldXDM3YaqjA6snmd',          // Sources & Photos
     notes: 'fldlzPq5NHUtL0WoP',            // Notes
+    packages: 'fld1YFOpVMVFWsfGg',         // Packages
+    packageThumbnails: 'fldpe8lT3JuP05DOS', // Package Thumbnails
+    packageChoice: 'fld4nimPHkpv4aBqa',     // Package Choice
   },
   sources: {
     item: 'fldN7Rw2eXN8mrPVn',             // Item
@@ -256,6 +259,91 @@ export function parseHookChoice(text) {
   return null
 }
 
+export function parsePackages(text, attachments) {
+  if (!text) return null
+  let obj
+  try {
+    obj = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!obj || !Array.isArray(obj.packages) || obj.packages.length < 1 || obj.packages.length > 3) return null
+  const packages = []
+  for (const p of obj.packages) {
+    if (!p || !p.title || typeof p.title !== 'string' || !p.title.trim()) return null
+    const n = Number(p.n)
+    if (!Number.isInteger(n) || n < 1 || n > 3) return null
+    let thumbUrl = ''
+    const thumbAtt = arr(attachments).find(a => a.filename === `package-${n}.png`)
+    if (thumbAtt) {
+      thumbUrl = thumbAtt.thumbnails?.large?.url || thumbAtt.url || ''
+    }
+    packages.push({
+      n,
+      thumbText: safeStr(p.thumbText),
+      title: p.title.trim(),
+      description: safeStr(p.description),
+      score: p.score ? { readability: safeNum(p.score.readability), curiosity: safeNum(p.score.curiosity), pairing: safeNum(p.score.pairing), total: safeNum(p.score.total) } : null,
+      why: safeStr(p.why),
+      thumbUrl,
+    })
+  }
+  const pick = Number.isInteger(obj.pick) && obj.pick >= 1 && obj.pick <= 3 ? obj.pick : null
+  const pickWhy = safeStr(obj.pickWhy)
+  return { packages, pick, pickWhy }
+}
+
+export function parsePackageChoice(text) {
+  if (!text) return null
+  let obj
+  try {
+    obj = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!obj || !obj.action) return null
+  if (obj.action === 'use') {
+    if (!Number.isInteger(obj.n) || obj.n < 1 || obj.n > 3) return null
+    return obj
+  }
+  if (obj.action === 'mix') {
+    if (!Number.isInteger(obj.title) || obj.title < 1 || obj.title > 3) return null
+    if (!Number.isInteger(obj.thumb) || obj.thumb < 1 || obj.thumb > 3) return null
+    return obj
+  }
+  if (obj.action === 'redo') {
+    if (!obj.note || typeof obj.note !== 'string' || !obj.note.trim()) return null
+    return obj
+  }
+  return null
+}
+
+// Airtable fields for a tap on the packaging card, or null when it cannot be done.
+// use: title, description and thumbnail from one package. mix: title and description from
+// `title`, thumbnail from `thumb`. redo: only the note for the PC. Never blanks the Thumbnail.
+export function packageWrite(v, choice) {
+  const at = new Date().toISOString()
+  if (!choice) return null
+  if (choice.action === 'redo') {
+    const note = String(choice.note || '').trim()
+    return note ? { [F.videos.packageChoice]: JSON.stringify({ action: 'redo', note, at }) } : null
+  }
+  const pkgs = v?.packages?.packages
+  if (!Array.isArray(pkgs)) return null
+  const titleN = choice.action === 'mix' ? Number(choice.title) : Number(choice.n)
+  const thumbN = choice.action === 'mix' ? Number(choice.thumb) : Number(choice.n)
+  const titlePkg = pkgs.find(p => p.n === titleN)
+  const thumbAtt = arr(v.packageThumbAttachments).find(a => a.filename === `package-${thumbN}.png`)
+  if (!titlePkg || !thumbAtt?.url) return null
+  const record = choice.action === 'mix' ? { action: 'mix', title: titleN, thumb: thumbN, at } : { action: 'use', n: titleN, at }
+  return {
+    [F.videos.finalTitle]: titlePkg.title,
+    [F.videos.uploadDescription]: titlePkg.description || '',
+    [F.videos.thumbnail]: [{ url: thumbAtt.url, filename: 'thumbnail.png' }],
+    [F.videos.packageChoice]: JSON.stringify(record),
+  }
+}
+
 // ── safe accessors (per-page style, as the rest of the portal does it) ──────
 export const safeStr = (v, fallback = '') => {
   if (v == null || v === '') return fallback
@@ -339,6 +427,9 @@ export function toVideo(rec, seriesById = {}) {
     publishedThisWeek: safeNum(f['Published This Week'], 0),
     hookOptions: parseHookOptions(safeStr(f['Hook Options'], '')),
     hookChoice: parseHookChoice(safeStr(f['Hook Choice'], '')),
+    packages: parsePackages(safeStr(f['Packages'], ''), arr(f['Package Thumbnails'])),
+    packageChoice: parsePackageChoice(safeStr(f['Package Choice'], '')),
+    packageThumbAttachments: arr(f['Package Thumbnails']),
   }
 }
 

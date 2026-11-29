@@ -4,6 +4,7 @@ import {
 } from 'lucide-react'
 import { F, STEPS, STAGES, stageLabel, stageIndex, DECISIONS, fmtMoney, VA_RATE, isOnHold, HOOK_REVIEW, isResearchReady } from '../../lib/youtube'
 import HookPicker from './HookPicker'
+import PackagingCard from './PackagingCard'
 
 /** What this video is waiting on, in one line. */
 function waitingOn(v) {
@@ -219,6 +220,8 @@ export default function VideoSheet({
                   ) : (
                     <p className="text-xs text-gray-500">The render link is not ready yet.</p>
                   )}
+
+                  <PackagingCard video={v} busy={busy} onWriteVideo={onWriteVideo} />
 
                   <div className="space-y-1">
                     <span className="text-xs font-semibold text-gray-500">Thumbnail</span>
