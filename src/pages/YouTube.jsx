@@ -4,7 +4,7 @@ import { Clapperboard, RefreshCw, Loader2, Plus } from 'lucide-react'
 import { fetchAllRecords, createRecord, updateRecord } from '../lib/airtable'
 import {
   YT_BASE_ID, T, F, toVideo, toSeries, toClaim, toPhoto, toOutlier, toCost, toRunner,
-  runnerState, buildTasks,
+  runnerState, buildTasks, updatePhotosBatch,
 } from '../lib/youtube'
 import LoadingSpinner from '../components/LoadingSpinner'
 import TodayView from '../components/youtube/TodayView'
@@ -139,6 +139,20 @@ export default function YouTube() {
     await load()
     setBusy(false)
     return failed === 0
+  }, [load])
+
+  const onDecidePhotos = useCallback(async (updates, okMessage) => {
+    setBusy(true)
+    const { failed, error } = await updatePhotosBatch(updates)
+    setBusy(false)
+    if (failed > 0) {
+      toast.error(`${failed} failed${error ? `: ${error}` : ''}`)
+      await load()
+      return false
+    }
+    if (okMessage) toast.success(okMessage)
+    await load()
+    return true
   }, [load])
 
   const toggleRunner = async () => {
@@ -316,6 +330,7 @@ export default function YouTube() {
             [F.claims.decidedAt]: new Date().toISOString(),
           })}
           onDecidePhoto={(id, fields) => write(T.sources, id, fields)}
+          onDecidePhotos={onDecidePhotos}
         />
       )}
 
