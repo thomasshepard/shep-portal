@@ -2,7 +2,7 @@ import { useState } from 'react'
 import {
   CheckCircle2, AlertTriangle, HelpCircle, Sparkles, Rocket, ExternalLink
 } from 'lucide-react'
-import { F, HOOK_REVIEW, RESEARCH_READY } from '../../lib/youtube'
+import { F, HOOK_REVIEW, RESEARCH_READY, HOOK_KIND_LABELS } from '../../lib/youtube'
 
 export default function HookPicker({ video, busy, onWriteVideo }) {
   const [changeNote, setChangeNote] = useState('')
@@ -88,6 +88,10 @@ export default function HookPicker({ video, busy, onWriteVideo }) {
   const badgeColor = (kind) =>
     kind === 'mystery' ? 'bg-purple-100 text-purple-800'
     : kind === 'betrayal' ? 'bg-red-100 text-red-800'
+    : kind === 'cold-open' ? 'bg-sky-100 text-sky-800'
+    : kind === 'irony' ? 'bg-amber-100 text-amber-800'
+    : kind === 'legend' ? 'bg-indigo-100 text-indigo-800'
+    : kind === 'stakes' ? 'bg-rose-100 text-rose-800'
     : 'bg-gray-100 text-gray-800'
 
   return (
@@ -147,9 +151,12 @@ export default function HookPicker({ video, busy, onWriteVideo }) {
             <div key={i} className="rounded-xl border border-gray-200 p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${badgeColor(h.kind)}`}>
-                  {h.kind === 'betrayal' ? 'Betrayal' : 'Mystery'}
+                  {HOOK_KIND_LABELS[h.kind] || 'Mystery'}
                 </span>
                 <span className="text-xs text-gray-500">Hook {i + 1}</span>
+                {h.judgeTotal != null && (
+                  <span className={`ml-auto text-xs font-semibold ${h.judgeTotal >= 32 ? 'text-green-700' : 'text-amber-700'}`}>Judge {h.judgeTotal}/40</span>
+                )}
               </div>
 
               <p className="text-sm text-gray-900 whitespace-pre-line">{h.hook}</p>

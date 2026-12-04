@@ -1,8 +1,9 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import {
   X, AlertTriangle, CheckCircle2, Circle, Loader2, ExternalLink, RotateCcw, Rocket, Mic, Upload, Check, PauseCircle,
+  Tag, ArrowLeft,
 } from 'lucide-react'
-import { F, STEPS, STAGES, stageLabel, stageIndex, DECISIONS, fmtMoney, VA_RATE, isOnHold, HOOK_REVIEW, isResearchReady } from '../../lib/youtube'
+import { F, STEPS, STAGES, stageLabel, stageIndex, DECISIONS, fmtMoney, VA_RATE, isOnHold, HOOK_REVIEW, isResearchReady, sortPhotosForCheck, parseRelevance } from '../../lib/youtube'
 import HookPicker from './HookPicker'
 import PackagingCard from './PackagingCard'
 
@@ -37,7 +38,7 @@ function Row({ label, value }) {
 
 export default function VideoSheet({
   video: v, series, claims, photos, costs, helperView, busy, onClose,
-  onWriteVideo, onDecideClaim, onDecidePhoto, onOpenPhotos
+  onWriteVideo, onDecideClaim, onDecidePhoto, onOpenPhotos, onDecidePhotos
 }) {
   const [goLive, setGoLive] = useState(v.goLiveAt ? v.goLiveAt.slice(0, 16) : '')
   const [ctr, setCtr] = useState(v.ctr == null ? '' : String(v.ctr))
@@ -47,13 +48,25 @@ export default function VideoSheet({
   const [description, setDescription] = useState(v.uploadDescription)
   const claimsRef = useRef(null)
   const photosRef = useRef(null)
+  const [undo, setUndo] = useState(null)
 
   const wait = waitingOn(v)
   const who = helperView ? 'the VA' : 'you'
   const idx = stageIndex(v.stage)
   const openClaims = claims.filter(c => !c.decision)
-  const openPhotos = photos.filter(p => !p.approved && !p.removed)
+  const openPhotosRaw = photos.filter(p => !p.approved && !p.removed)
+  const openPhotos = sortPhotosForCheck(openPhotosRaw)
+  const verdictOf = p => parseRelevance(p.notes).verdict
+  const offCount = openPhotos.filter(p => verdictOf(p) === 'off').length
+  const suggestedCount = openPhotos.length - offCount
   const timeCost = ((v.reviewMinutes + v.renderMinutes) / 60) * VA_RATE
+
+  useEffect(() => {
+    if (undo) {
+      const t = setTimeout(() => setUndo(null), 30000)
+      return () => clearTimeout(t)
+    }
+  }, [undo])
 
   const approve = async () => {
     const fields = {
@@ -394,46 +407,139 @@ export default function VideoSheet({
           )}
 
           {/* Photos to check, right here */}
-          {openPhotos.length > 0 && (
+          {(openPhotos.length > 0 || undo) && (
             <div className="space-y-2" ref={photosRef}>
               <h3 className="text-sm font-bold text-gray-900">Photos to check</h3>
-              {openPhotos.map(p => (
-                <div key={p.id} className="rounded-xl border border-gray-200 p-3 flex items-start gap-3">
-                  {p.image && (
-                    <img
-                      src={p.image}
-                      alt=""
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      onError={e => { e.currentTarget.style.display = 'none' }}
-                      className="w-20 h-14 object-cover rounded-lg bg-gray-100 flex-shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm text-gray-900 break-words">{p.item}</p>
-                    <p className="text-xs text-gray-500">{[p.archive, p.rights].filter(Boolean).join(' · ')}</p>
-                    {!p.image && p.url && (
-                      <a href={p.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">Open source</a>
+              {/* Sticky bulk action bar */}
+              <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-gray-100 py-2 px-4 flex flex-wrap items-center gap-2">
+                {undo ? (
+                  <button
+                    onClick={async () => {
+                      const ok = await onDecidePhotos(undo.updates, `Undid ${undo.label}`)
+                      if (ok) setUndo(null)
+                    }}
+                    disabled={busy}
+                    className="min-h-[40px] px-3 py-2 rounded-lg text-sm font-semibold bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 transition-colors flex items-center gap-1.5"
+                  >
+                    <ArrowLeft size={14} /> Undo
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      onClick={async () => {
+                        const keepAndCheck = openPhotos.filter(p => {
+                          const v = p.verdict || parseRelevance(p.notes).verdict
+                          return v === 'keep' || v === 'check' || v === 'unknown'
+                        })
+                        const off = openPhotos.filter(p => {
+                          const v = p.verdict || parseRelevance(p.notes).verdict
+                          return v === 'off'
+                        })
+                        if (keepAndCheck.length === 0 && off.length === 0) return
+                        const updates = [
+                          ...keepAndCheck.map(p => ({ id: p.id, fields: { [F.sources.approved]: true, [F.sources.removed]: false } })),
+                          ...off.map(p => ({ id: p.id, fields: { [F.sources.removed]: true, [F.sources.approved]: false } }))
+                        ]
+                        const prev = updates.map(u => ({ id: u.id, fields: { [F.sources.approved]: false, [F.sources.removed]: false } }))
+                        const ok = await onDecidePhotos(updates, `Approved ${keepAndCheck.length}, dropped ${off.length}`)
+                        if (ok) setUndo({ updates: prev, label: `approve ${keepAndCheck.length} / drop ${off.length}` })
+                      }}
+                      disabled={busy}
+                      className="min-h-[40px] px-3 py-2 rounded-lg text-sm font-semibold bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 transition-colors"
+                    >
+                      Approve all suggested ({suggestedCount}{offCount ? `, drop ${offCount}` : ''})
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (openPhotos.length === 0) return
+                        const updates = openPhotos.map(p => ({ id: p.id, fields: { [F.sources.approved]: true, [F.sources.removed]: false } }))
+                        const prev = updates.map(u => ({ id: u.id, fields: { [F.sources.approved]: false, [F.sources.removed]: false } }))
+                        const ok = await onDecidePhotos(updates, `Approved ${openPhotos.length} photos`)
+                        if (ok) setUndo({ updates: prev, label: `approve ${openPhotos.length}` })
+                      }}
+                      disabled={busy}
+                      className="min-h-[40px] px-3 py-2 rounded-lg text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                    >
+                      Approve all ({openPhotos.length})
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (openPhotos.length === 0) return
+                        if (!window.confirm(`Drop all ${openPhotos.length} photos?`)) return
+                        const updates = openPhotos.map(p => ({ id: p.id, fields: { [F.sources.removed]: true, [F.sources.approved]: false } }))
+                        const prev = updates.map(u => ({ id: u.id, fields: { [F.sources.approved]: false, [F.sources.removed]: false } }))
+                        const ok = await onDecidePhotos(updates, `Dropped ${openPhotos.length} photos`)
+                        if (ok) setUndo({ updates: prev, label: `drop ${openPhotos.length}` })
+                      }}
+                      disabled={busy}
+                      className="min-h-[40px] px-3 py-2 rounded-lg text-sm font-semibold bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
+                    >
+                      Drop all ({openPhotos.length})
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {openPhotos.map(p => {
+                const verdict = p.verdict || parseRelevance(p.notes).verdict
+                const relevance = p.relevance
+                const reason = p.reason
+                const isOff = verdict === 'off'
+                let chipClass = 'bg-gray-100 text-gray-600'
+                if (relevance >= 7) chipClass = 'bg-green-100 text-green-800'
+                else if (relevance >= 4) chipClass = 'bg-amber-100 text-amber-800'
+                else if (relevance != null) chipClass = 'bg-red-100 text-red-800'
+                return (
+                  <div key={p.id} className={`rounded-xl border border-gray-200 p-3 flex items-start gap-3 ${isOff ? 'bg-red-50' : ''}`}>
+                    {p.image && (
+                      <img
+                        src={p.image}
+                        alt=""
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={e => { e.currentTarget.style.display = 'none' }}
+                        className="w-20 h-14 object-cover rounded-lg bg-gray-100 flex-shrink-0"
+                      />
                     )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm text-gray-900 break-words">{p.item}</p>
+                        {relevance != null && (
+                          <span className={`px-1.5 py-0.5 rounded text-xs font-semibold ${chipClass} flex-shrink-0`}>
+                            {relevance}/10
+                          </span>
+                        )}
+                        {isOff && (
+                          <span className="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-100 text-red-800 flex-shrink-0">
+                            <Tag size={10} className="inline mr-0.5" /> Drop
+                          </span>
+                        )}
+                      </div>
+                      {reason && <p className="text-xs text-gray-600 line-clamp-2 mt-1">{reason}</p>}
+                      <p className="text-xs text-gray-500">{[p.archive, p.rights].filter(Boolean).join(' · ')}</p>
+                      {!p.image && p.url && (
+                        <a href={p.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline">Open source</a>
+                      )}
+                    </div>
+                    <div className="flex flex-col gap-1.5 flex-shrink-0">
+                      <button
+                        onClick={() => onDecidePhoto(p.id, { [F.sources.approved]: true, [F.sources.removed]: false })}
+                        disabled={busy}
+                        className="p-2 rounded-lg border border-green-200 text-green-700 hover:bg-green-50 disabled:opacity-50"
+                      >
+                        <Check size={14} />
+                      </button>
+                      <button
+                        onClick={() => onDecidePhoto(p.id, { [F.sources.removed]: true, [F.sources.approved]: false })}
+                        disabled={busy}
+                        className="p-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-1.5 flex-shrink-0">
-                    <button
-                      onClick={() => onDecidePhoto(p.id, { [F.sources.approved]: true, [F.sources.removed]: false })}
-                      disabled={busy}
-                      className="p-2 rounded-lg border border-green-200 text-green-700 hover:bg-green-50 disabled:opacity-50"
-                    >
-                      <Check size={14} />
-                    </button>
-                    <button
-                      onClick={() => onDecidePhoto(p.id, { [F.sources.removed]: true, [F.sources.approved]: false })}
-                      disabled={busy}
-                      className="p-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
 

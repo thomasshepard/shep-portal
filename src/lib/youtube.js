@@ -213,8 +213,9 @@ export function parseHookOptions(text) {
   for (const h of obj.hooks) {
     if (!h || !h.hook || typeof h.hook !== 'string' || !h.hook.trim()) continue
     hooks.push({
-      kind: h.kind === 'betrayal' ? 'betrayal' : 'mystery',
+      kind: HOOK_KIND_LABELS[h.kind] ? h.kind : 'mystery',
       hook: h.hook,
+      judgeTotal: Number.isFinite(Number(h.judge?.total)) && h.judge?.total != null ? Number(h.judge.total) : null,
       question: safeStr(h.question),
       payoff: safeStr(h.payoff),
       facts: arr(h.facts).filter(f => typeof f === 'string'),
@@ -490,8 +491,20 @@ export function photoPreviewUrl(attachment, url) {
   }
 }
 
+// Hook angles the runner writes (round 3) plus the older two kinds.
+export const HOOK_KIND_LABELS = {
+  'cold-open': 'Cold open',
+  irony: 'Irony',
+  legend: 'Legend vs truth',
+  stakes: 'Stakes',
+  mystery: 'Mystery',
+  betrayal: 'Betrayal',
+}
+
 export function toPhoto(rec) {
   const f = rec.fields || {}
+  const notes = safeStr(f['Notes'], '')
+  const { relevance, reason } = parseRelevance(notes)
   return {
     id: rec.id,
     item: safeStr(f['Item'], 'Untitled'),
@@ -505,7 +518,72 @@ export function toPhoto(rec) {
     removed: f['Removed'] === true,
     image: photoPreviewUrl(arr(f['Image'])[0], safeStr(f['URL'], '')),
     videoId: arr(f['Video Ideas'])[0] || null,
+    notes,
+    relevance,
+    reason,
   }
+}
+
+/** Parse runner relevance notes. Returns { relevance: number|null, reason: string, verdict: 'keep'|'check'|'off'|'unknown' }. */
+export function parseRelevance(notes) {
+  if (!notes) return { relevance: null, reason: '', verdict: 'unknown' }
+  let m = notes.match(/Relevance\s+(\d+)\/10/i)
+  if (!m) m = notes.match(/on-topic\s+(\d+)\/10/i)
+  if (!m) m = notes.match(/\((\d+)\/10\)/)
+  let relevance = m ? Math.min(10, Math.max(1, Number(m[1]))) : null
+  let reason = ''
+  if (relevance != null) {
+    const idx = notes.indexOf(':')
+    if (idx >= 0) reason = notes.slice(idx + 1).trim()
+    else reason = notes.trim()
+  }
+  let verdict = 'unknown'
+  if (relevance >= 7) verdict = 'keep'
+  else if (relevance >= 4) verdict = 'check'
+  else if (relevance != null) verdict = 'off'
+  return { relevance, reason, verdict }
+}
+
+/** Sort photos for the check view: keep first (highest relevance), then check, then unknown, then off. */
+export function sortPhotosForCheck(photos) {
+  const order = { keep: 0, check: 1, unknown: 2, off: 3 }
+  return [...photos].sort((a, b) => {
+    const va = a.verdict || parseRelevance(a.notes).verdict
+    const vb = b.verdict || parseRelevance(b.notes).verdict
+    const oa = order[va] ?? 4
+    const ob = order[vb] ?? 4
+    if (oa !== ob) return oa - ob
+    const ra = a.relevance ?? 0
+    const rb = b.relevance ?? 0
+    return rb - ra
+  })
+}
+
+/** Batch update photos. updates = [{ id, fields }]. Returns { ok, failed, error }. */
+export async function updatePhotosBatch(updates) {
+  const { airtableFetch } = await import('./airtable')
+  const BATCH = 10
+  let ok = 0
+  let failed = 0
+  let lastError = ''
+  for (let i = 0; i < updates.length; i += BATCH) {
+    const chunk = updates.slice(i, i + BATCH)
+    const records = chunk.map(({ id, fields }) => ({ id, fields }))
+    const res = await airtableFetch(
+      `https://api.airtable.com/v0/${YT_BASE_ID}/${T.sources}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ records, typecast: true }),
+      }
+    )
+    const json = await res.json().catch(() => ({}))
+    if (res.ok) ok += chunk.length
+    else {
+      failed += chunk.length
+      lastError = json?.error?.message || `HTTP ${res.status}`
+    }
+  }
+  return { ok, failed, error: lastError || '' }
 }
 
 export function toOutlier(rec) {
