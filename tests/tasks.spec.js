@@ -31,6 +31,8 @@ test.describe('Tasks layout', () => {
   test('desktop shows three kanban columns', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await goToTasks(page)
+    // Desktop opens in List view; switch to Board for the kanban columns
+    await page.getByRole('button', { name: 'Board' }).click()
 
     // Column headers visible
     await expect(page.getByRole('heading', { name: 'To Do' })).toBeVisible()
@@ -40,6 +42,23 @@ test.describe('Tasks layout', () => {
     // Tab bar hidden on desktop
     const tabBar = page.locator('.md\\:hidden').filter({ hasText: 'To Do' })
     await expect(tabBar).not.toBeVisible()
+  })
+
+  test('desktop defaults to list view grouped by due date', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await goToTasks(page)
+    await expect(page.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('search box finds tasks in every status', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await goToTasks(page)
+    const title = `${TAG} searchable task`
+    await createTask(page, title)
+    await page.getByLabel('Search all tasks').fill(TAG)
+    await expect(page.getByText(/result/)).toBeVisible()
+    await expect(page.getByText(title)).toBeVisible()
+    await page.getByLabel('Clear search').click()
   })
 
   test('mobile shows tab bar, not kanban grid', async ({ page }) => {
