@@ -77,6 +77,53 @@ function fmtCompletedDate(dateStr) {
   return `Completed ${new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
 }
 
+// ── Search + list helpers ──────────────────────────────────────────────────────
+function searchWords(query) {
+  return query.toLowerCase().split(/\s+/).filter(Boolean)
+}
+
+// Every word must appear somewhere in the title, description, notes, module or due date.
+function taskMatches(task, words) {
+  const f = task.fields
+  const hay = [
+    safeStr(f[FIELDS.TITLE]),
+    safeStr(f[FIELDS.BODY]),
+    safeStr(f[FIELDS.NOTES]),
+    safeStr(f[FIELDS.MODULE]) || 'Manual',
+    safeStr(f[FIELDS.DUE_DATE]),
+  ].join(' ').toLowerCase()
+  return words.every(w => hay.includes(w))
+}
+
+const NO_DUE = '9999-12-31'
+const dueKey = (task) => safeStr(task.fields[FIELDS.DUE_DATE]) || NO_DUE
+
+// Due date ascending (no date last), starred first on the same date.
+function compareDue(a, b) {
+  const d = dueKey(a).localeCompare(dueKey(b))
+  if (d !== 0) return d
+  return (b.fields[FIELDS.TODAY] === true ? 1 : 0) - (a.fields[FIELDS.TODAY] === true ? 1 : 0)
+}
+
+const DUE_GROUPS = ['Overdue', 'Today', 'Next 7 days', 'Later', 'No due date']
+const DUE_GROUP_CLS = {
+  'Overdue':     'text-red-600',
+  'Today':       'text-amber-600',
+  'Next 7 days': 'text-amber-600',
+  'Later':       'text-slate-500',
+  'No due date': 'text-slate-400',
+}
+
+function dueGroup(dateStr) {
+  if (!dateStr) return 'No due date'
+  const today = new Date(); today.setHours(0,0,0,0)
+  const diff  = Math.round((new Date(dateStr + 'T00:00:00') - today) / 86400000)
+  if (diff < 0)  return 'Overdue'
+  if (diff === 0) return 'Today'
+  if (diff <= 7) return 'Next 7 days'
+  return 'Later'
+}
+
 // ── Copy helpers ──────────────────────────────────────────────────────────────
 function taskCopyText(task) {
   const title  = safeStr(task.fields[FIELDS.TITLE])
@@ -589,18 +636,7 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
 }
 
 // ── DoneBuckets ───────────────────────────────────────────────────────────────
-function DoneBuckets({ tasks, doneSearch, doneBuckets, toggleBucket, cardPropsOf }) {
-  if (doneSearch.trim()) {
-    const q = doneSearch.toLowerCase()
-    const matches = tasks.filter(t =>
-      safeStr(t.fields[FIELDS.TITLE]).toLowerCase().includes(q) ||
-      safeStr(t.fields[FIELDS.BODY]).toLowerCase().includes(q) ||
-      safeStr(t.fields[FIELDS.NOTES]).toLowerCase().includes(q)
-    )
-    if (matches.length === 0) return <p className="text-xs text-slate-400 text-center py-8">No matches</p>
-    return <>{matches.map(task => <TaskCard key={task.id} task={task} {...cardPropsOf(task)} />)}</>
-  }
-
+function DoneBuckets({ tasks, doneBuckets, toggleBucket, cardPropsOf }) {
   const buckets = bucketDoneTasks(tasks)
   return (
     <>
@@ -670,6 +706,146 @@ function ModuleGroups({ tasks, collapsedGroups, onToggleGroup, cardPropsOf }) {
   )
 }
 
+// ── SearchResults ─────────────────────────────────────────────────────────────
+// One list across every status: open tasks by due date, then Done by most recent.
+function SearchResults({ tasks, query, cardPropsOf }) {
+  const words = searchWords(query)
+  const matches = tasks.filter(t => taskMatches(t, words))
+  const open = matches.filter(t => safeStr(t.fields[FIELDS.STATUS]) !== 'Done').sort(compareDue)
+  const done = matches
+    .filter(t => safeStr(t.fields[FIELDS.STATUS]) === 'Done')
+    .sort((a, b) => safeStr(b.fields[FIELDS.COMPLETED_AT]).localeCompare(safeStr(a.fields[FIELDS.COMPLETED_AT])))
+
+  if (matches.length === 0) {
+    return <p className="text-sm text-slate-400 text-center py-10">No tasks match “{query.trim()}”</p>
+  }
+  return (
+    <div className="max-w-3xl mx-auto">
+      <p className="text-xs text-slate-500 mb-2">
+        {matches.length} result{matches.length !== 1 ? 's' : ''} across all tasks
+      </p>
+      {open.length > 0 && (
+        <>
+          <p className="text-xs font-semibold text-slate-600 mt-1 mb-1.5">Open ({open.length})</p>
+          {open.map(task => <TaskCard key={task.id} task={task} {...cardPropsOf(task)} />)}
+        </>
+      )}
+      {done.length > 0 && (
+        <>
+          <p className="text-xs font-semibold text-green-700 mt-3 mb-1.5">Done ({done.length})</p>
+          {done.map(task => <TaskCard key={task.id} task={task} {...cardPropsOf(task)} />)}
+        </>
+      )}
+    </div>
+  )
+}
+
+// ── TaskListRow (desktop list view) ───────────────────────────────────────────
+function TaskListRow({ task, onOpen, onStatusChange, onStarToggle }) {
+  const title     = safeStr(task.fields[FIELDS.TITLE])
+  const module    = safeStr(task.fields[FIELDS.MODULE]) || 'Manual'
+  const status    = safeStr(task.fields[FIELDS.STATUS])
+  const dueStr    = safeStr(task.fields[FIELDS.DUE_DATE])
+  const actionUrl = safeStr(task.fields[FIELDS.ACTION_URL])
+  const isStarred = task.fields[FIELDS.TODAY] === true
+  const chip      = dueDateChip(dueStr)
+
+  return (
+    <div
+      id={`task-${task.id}`}
+      className="grid grid-cols-[4px_28px_minmax(0,1fr)_6.5rem_7.5rem_7rem_3.5rem] items-center gap-2 pr-3 py-1.5 hover:bg-slate-50"
+    >
+      <div className={`self-stretch rounded-r ${MODULE_ACCENT[module] || MODULE_ACCENT['Manual']}`} />
+      <button
+        onClick={() => onStarToggle(task)}
+        className="flex items-center justify-center w-7 h-7 rounded hover:bg-slate-100"
+        aria-label={isStarred ? 'Unstar task' : 'Star task'}
+      >
+        <Star size={14} className={isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-300'} />
+      </button>
+      <button
+        onClick={() => onOpen(task.id)}
+        className="text-left text-sm text-slate-800 truncate hover:text-slate-950 hover:underline"
+        title={title}
+      >
+        {title}
+      </button>
+      <span className={`justify-self-start text-[11px] font-medium px-2 py-0.5 rounded-full truncate max-w-full ${MODULE_PILL_BG[module] || MODULE_PILL_BG['Manual']}`}>
+        {module}
+      </span>
+      <select
+        value={status}
+        onChange={e => onStatusChange(task, e.target.value)}
+        aria-label="Status"
+        className={`text-[11px] font-medium rounded-md border-0 py-1 pl-2 pr-6 cursor-pointer focus:ring-2 focus:ring-slate-300 ${STATUS_CONFIG[status]?.pillCls || 'bg-slate-100 text-slate-600'}`}
+      >
+        {ALL_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+      </select>
+      <span className={`justify-self-start text-[11px] font-medium px-2 py-0.5 rounded-full ${chip ? chip.cls : 'text-slate-300'}`}>
+        {chip ? chip.label : 'No date'}
+      </span>
+      {actionUrl ? (
+        <a
+          href={actionUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="justify-self-end text-[11px] font-medium flex items-center gap-0.5 text-slate-500 hover:text-slate-800"
+        >
+          Open <ExternalLink size={10} />
+        </a>
+      ) : <span />}
+    </div>
+  )
+}
+
+// ── ListView (desktop) ────────────────────────────────────────────────────────
+function ListView({ openTasks, doneTasks, showDone, onToggleDone, doneBuckets, toggleBucket, cardPropsOf, onOpen, onStatusChange, onStarToggle, onAdd }) {
+  const grouped = {}
+  for (const task of [...openTasks].sort(compareDue)) {
+    const g = dueGroup(safeStr(task.fields[FIELDS.DUE_DATE]))
+    if (!grouped[g]) grouped[g] = []
+    grouped[g].push(task)
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      {openTasks.length === 0
+        ? <ColEmpty colKey="todo" onAdd={onAdd} />
+        : DUE_GROUPS.filter(g => grouped[g]).map(g => (
+          <section key={g} className="mb-4">
+            <h2 className={`text-xs font-semibold mb-1.5 ${DUE_GROUP_CLS[g]}`}>
+              {g} <span className="text-slate-400 font-normal">({grouped[g].length})</span>
+            </h2>
+            <div className="bg-white rounded-xl border border-slate-100 shadow-sm divide-y divide-slate-100 overflow-hidden">
+              {grouped[g].map(task => (
+                <TaskListRow key={task.id} task={task} onOpen={onOpen} onStatusChange={onStatusChange} onStarToggle={onStarToggle} />
+              ))}
+            </div>
+          </section>
+        ))
+      }
+
+      <section className="mt-6">
+        <button
+          onClick={onToggleDone}
+          className="flex items-center gap-1.5 text-sm font-semibold text-green-700 hover:bg-slate-100 rounded-lg px-1 py-1"
+        >
+          <ChevronDown size={14} className={`transition-transform ${showDone ? '' : '-rotate-90'}`} />
+          Done
+          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">{doneTasks.length}</span>
+        </button>
+        {showDone && (
+          <div className="mt-2 max-w-3xl">
+            {doneTasks.length === 0
+              ? <ColEmpty colKey="done" onAdd={onAdd} />
+              : <DoneBuckets tasks={doneTasks} doneBuckets={doneBuckets} toggleBucket={toggleBucket} cardPropsOf={cardPropsOf} />}
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
 // ── Empty column state ────────────────────────────────────────────────────────
 function ColEmpty({ colKey, onAdd }) {
   if (colKey === 'todo') return (
@@ -710,7 +886,13 @@ export default function Tasks() {
   const [toast,       setToast]       = useState(null)
   const [flashMap,    setFlashMap]    = useState({})
   const [justAddedId, setJustAddedId] = useState(null)
-  const [doneSearch,  setDoneSearch]  = useState('')
+  const [search,      setSearch]      = useState('')
+  const [desktopView, setDesktopView] = useState(() => {
+    try { return localStorage.getItem('tasks:desktopView') === 'board' ? 'board' : 'list' }
+    catch { return 'list' }
+  })
+  const [showDoneList, setShowDoneList] = useState(false)
+  const searchRef = useRef(null)
   const [quickTitle,  setQuickTitle]  = useState('')
   const [doneBuckets, setDoneBuckets] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tasks:doneBuckets')) || DEFAULT_BUCKETS }
@@ -793,11 +975,13 @@ export default function Tasks() {
       .then(({ data }) => setOtherUsers(data || []))
   }, [isAdmin, userId]) // eslint-disable-line
 
-  // 'N' keyboard shortcut to open add dialog
+  // 'N' opens the add dialog, '/' jumps to search
   useEffect(() => {
     function onKey(e) {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'n' || e.key === 'N') setShowAdd(true)
+      if (e.key === '/') { e.preventDefault(); searchRef.current?.focus() }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -809,6 +993,11 @@ export default function Tasks() {
       try { localStorage.setItem('tasks:doneBuckets', JSON.stringify(next)) } catch {}
       return next
     })
+  }
+
+  function chooseDesktopView(view) {
+    setDesktopView(view)
+    try { localStorage.setItem('tasks:desktopView', view) } catch { /* private mode */ }
   }
 
   function toggleModuleGroup(mod) {
@@ -828,6 +1017,7 @@ export default function Tasks() {
     )
   }
 
+  const isSearching   = search.trim().length > 0
   const todoCnt       = byStatus('To Do').length
   const inProgressCnt = byStatus('In Progress').length
   const doneCnt       = byStatus('Done').length
@@ -988,7 +1178,10 @@ export default function Tasks() {
 
   async function handleCopyAll() {
     let tasks
-    if (window.innerWidth < 768) {
+    if (isSearching) {
+      const words = searchWords(search)
+      tasks = allTasks.filter(t => taskMatches(t, words))
+    } else if (window.innerWidth < 768) {
       const tabMap = { todo: 'To Do', in_progress: 'In Progress', done: 'Done' }
       tasks = byStatus(tabMap[activeCol])
     } else {
@@ -1176,7 +1369,52 @@ export default function Tasks() {
             ))}
           </div>
 
+          {/* Search (all widths) + desktop view toggle */}
+          <div className="flex items-center gap-2 mb-3">
+            <div className="relative flex-1 md:max-w-md">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              <input
+                ref={searchRef}
+                type="search"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.currentTarget.blur() } }}
+                placeholder="Search all tasks"
+                aria-label="Search all tasks"
+                enterKeyHint="search"
+                className="w-full pl-8 pr-8 py-2 text-base md:text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white [&::-webkit-search-cancel-button]:hidden"
+              />
+              {search && (
+                <button
+                  onClick={() => { setSearch(''); searchRef.current?.focus() }}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1.5"
+                  aria-label="Clear search"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <span className="hidden md:inline text-[11px] text-slate-400">/ to search</span>
+            {!isSearching && (
+              <div className="hidden md:flex ml-auto bg-slate-200/70 rounded-lg p-0.5" role="group" aria-label="Desktop view">
+                {[['list', 'List'], ['board', 'Board']].map(([key, label]) => (
+                  <button
+                    key={key}
+                    onClick={() => chooseDesktopView(key)}
+                    aria-pressed={desktopView === key}
+                    className={`text-xs font-medium px-3 py-1 rounded-md transition-colors ${
+                      desktopView === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Mobile tab bar */}
+          {!isSearching && (
           <div className="flex border-b border-slate-200 md:hidden">
             {TABS.map(tab => {
               const cnt = tab.key === 'todo' ? todoCnt : tab.key === 'in_progress' ? inProgressCnt : doneCnt
@@ -1202,6 +1440,7 @@ export default function Tasks() {
               )
             })}
           </div>
+          )}
         </div>
       </div>
 
@@ -1218,23 +1457,14 @@ export default function Tasks() {
       {!error && (
         <>
           {/* ── Mobile: single-column tabbed ──────────────────────────────── */}
+          {isSearching && (
+            <div className="px-3 md:px-6 pt-3 pb-24 md:pb-8">
+              <SearchResults tasks={allTasks} query={search} cardPropsOf={cardPropsOf} />
+            </div>
+          )}
+
+          {!isSearching && (
           <div className="md:hidden px-3 pt-3 pb-24">
-            {activeCol === 'done' && (
-              <div className="relative mb-3">
-                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  value={doneSearch}
-                  onChange={e => setDoneSearch(e.target.value)}
-                  placeholder="Search done tasks…"
-                  className="w-full pl-8 pr-8 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
-                />
-                {doneSearch && (
-                  <button onClick={() => setDoneSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-            )}
             {(() => {
               const tabMap = { todo: 'To Do', in_progress: 'In Progress', done: 'Done' }
               const status = tabMap[activeCol]
@@ -1242,7 +1472,7 @@ export default function Tasks() {
               if (activeCol === 'done') {
                 return tasks.length === 0
                   ? <ColEmpty colKey="done" onAdd={() => setShowAdd(true)} />
-                  : <DoneBuckets tasks={tasks} doneSearch={doneSearch} doneBuckets={doneBuckets} toggleBucket={toggleBucket} cardPropsOf={cardPropsOf} />
+                  : <DoneBuckets tasks={tasks} doneBuckets={doneBuckets} toggleBucket={toggleBucket} cardPropsOf={cardPropsOf} />
               }
               return tasks.length === 0
                 ? <ColEmpty colKey={activeCol} onAdd={() => setShowAdd(true)} />
@@ -1252,7 +1482,29 @@ export default function Tasks() {
             })()}
           </div>
 
+          )}
+
+          {/* ── Desktop: list view ────────────────────────────────────────── */}
+          {!isSearching && desktopView === 'list' && (
+            <div className="hidden md:block px-6 py-5">
+              <ListView
+                openTasks={[...byStatus('To Do'), ...byStatus('In Progress')]}
+                doneTasks={byStatus('Done')}
+                showDone={showDoneList}
+                onToggleDone={() => setShowDoneList(v => !v)}
+                doneBuckets={doneBuckets}
+                toggleBucket={toggleBucket}
+                cardPropsOf={cardPropsOf}
+                onOpen={(id) => navigate(`/tasks/${id}`)}
+                onStatusChange={handleStatusChange}
+                onStarToggle={handleStarToggle}
+                onAdd={() => setShowAdd(true)}
+              />
+            </div>
+          )}
+
           {/* ── Desktop: three-column kanban ──────────────────────────────── */}
+          {!isSearching && desktopView === 'board' && (
           <div className="hidden md:grid md:grid-cols-3 md:gap-5 px-6 py-5 max-w-6xl mx-auto">
             {COLS_DATA.map(col => (
               <div key={col.key} className="flex flex-col min-w-0">
@@ -1264,26 +1516,10 @@ export default function Tasks() {
                     </span>
                   )}
                 </div>
-                {col.key === 'done' && (
-                  <div className="relative mb-2">
-                    <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      value={doneSearch}
-                      onChange={e => setDoneSearch(e.target.value)}
-                      placeholder="Search…"
-                      className="w-full pl-7 pr-6 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white"
-                    />
-                    {doneSearch && (
-                      <button onClick={() => setDoneSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">
-                        <X size={11} />
-                      </button>
-                    )}
-                  </div>
-                )}
                 {col.key === 'done'
                   ? byStatus('Done').length === 0
                     ? <ColEmpty colKey="done" onAdd={() => setShowAdd(true)} />
-                    : <DoneBuckets tasks={byStatus('Done')} doneSearch={doneSearch} doneBuckets={doneBuckets} toggleBucket={toggleBucket} cardPropsOf={cardPropsOf} />
+                    : <DoneBuckets tasks={byStatus('Done')} doneBuckets={doneBuckets} toggleBucket={toggleBucket} cardPropsOf={cardPropsOf} />
                   : byStatus(col.status).length === 0
                     ? <ColEmpty colKey={col.key} onAdd={() => setShowAdd(true)} />
                     : filter === 'All'
@@ -1293,6 +1529,7 @@ export default function Tasks() {
               </div>
             ))}
           </div>
+          )}
         </>
       )}
 
