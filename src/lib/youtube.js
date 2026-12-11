@@ -715,3 +715,26 @@ export function previewUrlFor(photo) {
   }
   return ''
 }
+
+/**
+ * Turns the Render Drive Link into something the portal can play.
+ * - Google Drive file links -> Drive's preview player (file stays private).
+ * - Direct https links to .mp4/.webm/.mov -> a plain <video> tag.
+ * - Any other https link -> no inline player, just the open button.
+ * - Anything else (empty, a D:\ path on the PC) -> null.
+ */
+export function renderSource(link) {
+  const url = typeof link === 'string' ? link.trim() : ''
+  if (!/^https:\/\//i.test(url)) return null
+  const m = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^#]*&)?id=)([\w-]{20,})/i)
+  if (m) {
+    const id = m[1]
+    return {
+      kind: 'drive',
+      playUrl: `https://drive.google.com/file/d/${id}/preview`,
+      openUrl: `https://drive.google.com/file/d/${id}/view`,
+    }
+  }
+  if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) return { kind: 'file', playUrl: url, openUrl: url }
+  return { kind: 'link', playUrl: null, openUrl: url }
+}

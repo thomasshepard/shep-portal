@@ -6,6 +6,7 @@ import {
 import { F, STEPS, STAGES, stageLabel, stageIndex, DECISIONS, fmtMoney, VA_RATE, isOnHold, HOOK_REVIEW, isResearchReady, sortPhotosForCheck, parseRelevance } from '../../lib/youtube'
 import HookPicker from './HookPicker'
 import PackagingCard from './PackagingCard'
+import RenderPlayer from './RenderPlayer'
 
 /** What this video is waiting on, in one line. */
 function waitingOn(v) {
@@ -226,13 +227,7 @@ export default function VideoSheet({
                 <div className="rounded-xl border-2 border-blue-600 p-4 space-y-3">
                   <h3 className="text-base font-bold text-gray-900">Approve to publish</h3>
                   
-                  {v.renderLink ? (
-                    <a href={v.renderLink} target="_blank" rel="noreferrer" className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold border-2 border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors">
-                      Watch the render <ExternalLink size={16} />
-                    </a>
-                  ) : (
-                    <p className="text-xs text-gray-500">The render link is not ready yet.</p>
-                  )}
+                  <RenderPlayer link={v.renderLink} localPath={v.videoFile} />
 
                   <PackagingCard video={v} busy={busy} onWriteVideo={onWriteVideo} />
 
@@ -641,6 +636,16 @@ export default function VideoSheet({
               <Row label="All in" value={fmtMoney(v.aiCost + timeCost)} />
             </div>
           </div>
+
+          {/* Watch the finished render outside the approval step too */}
+          {v.stage !== 'Ready to Approve' && (v.renderLink || v.videoFile) && (
+            <details className="rounded-xl border border-gray-200 p-4">
+              <summary className="text-sm font-bold text-gray-900 cursor-pointer">Watch the render</summary>
+              <div className="pt-3">
+                <RenderPlayer link={v.renderLink} localPath={v.videoFile} />
+              </div>
+            </details>
+          )}
 
           {/* Links and the facts */}
           <div className="rounded-xl border border-gray-200 p-4 space-y-1">
