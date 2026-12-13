@@ -50,6 +50,9 @@ const BASE_RULES: Record<string, BaseRule> = {
   appTKrK6g1IeVFEm0: { name: 'Job Search',             any: [], enforced: true },
   appp0rx0SV1WuIUrh: { name: 'Rank Expand',            any: [] },
   appFuesAtBoOkMMB1: { name: 'YouTube Pipeline',       any: ['can_view_youtube'] },
+  // Consignors' own data. Owners see their items only through the
+  // stuff2sold-consignor function, never through this proxy.
+  appWI1eTJsaNLu5EY: { name: 'Stuff2Sold',             any: [], enforced: true },
 }
 
 function capabilities(p: any): Set<string> {
@@ -70,6 +73,8 @@ function capabilities(p: any): Set<string> {
 
 function checkBaseAccess(profile: any, baseId: string): { ok: boolean; reason: string } {
   if (profile?.role === 'admin') return { ok: true, reason: '' }
+  // Stuff2Sold consignors are outside people: no Airtable through the proxy at all.
+  if (profile?.stuff2sold_consignor) return { ok: false, reason: 'Stuff2Sold consignor account' }
   const rule = BASE_RULES[baseId]
   if (!rule) return { ok: false, reason: 'base is not one the portal uses' }
   const caps = capabilities(profile)
@@ -270,12 +275,14 @@ Deno.serve(async (req) => {
 
     if (!table || typeof table !== 'string') return json({ error: 'table is required' }, 400)
 
-    const access = checkBaseAccess(await getProfile(callerClient, user.id), baseId)
+    const callerProfile = await getProfile(callerClient, user.id)
+    const access = checkBaseAccess(callerProfile, baseId)
     if (!access.ok) {
-      // Unlisted bases and the two sensitive ones are refused outright; the
-      // other per-base rules log only until AIRTABLE_PROXY_ENFORCE is "true".
+      // Unlisted bases, the enforced ones and consignor accounts are refused
+      // outright; the other per-base rules log only until
+      // AIRTABLE_PROXY_ENFORCE is "true".
       const rule = BASE_RULES[baseId]
-      if (!rule || rule.enforced || Deno.env.get('AIRTABLE_PROXY_ENFORCE') === 'true') {
+      if (!rule || rule.enforced || callerProfile?.stuff2sold_consignor || Deno.env.get('AIRTABLE_PROXY_ENFORCE') === 'true') {
         return json({ error: 'Not authorized' }, 403)
       }
       console.warn(`[airtable-proxy] base-rules log-only: would deny ${user.email} ${method} ${baseId}/${table} (${access.reason})`)

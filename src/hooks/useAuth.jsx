@@ -53,6 +53,8 @@ export function AuthProvider({ children }) {
 
   const isAdmin = profile?.role === 'admin'
   const isVA = profile?.role === 'va'
+  // Stuff2Sold consignors (outside people) only ever see /my-items.
+  const isConsignor = !isAdmin && !!profile?.stuff2sold_consignor
 
   // Admins can access everything. VAs get properties access. Other users need explicit flags.
   const permissions = {
@@ -90,7 +92,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ session, profile, loading, isAdmin, isVA, permissions, recoveryMode }}>
+    <AuthContext.Provider value={{ session, profile, loading, isAdmin, isVA, isConsignor, permissions, recoveryMode }}>
       {children}
     </AuthContext.Provider>
   )
