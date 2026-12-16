@@ -63,6 +63,8 @@ import YouTube from './pages/YouTube'
 import MarketPulse from './pages/MarketPulse'
 import MarketExplorer from './pages/MarketExplorer'
 import WorkstreamShare from './pages/WorkstreamShare'
+import Stuff2Sold from './pages/Stuff2Sold'
+import Stuff2SoldConsignor from './pages/Stuff2SoldConsignor'
 
 export default function App() {
   return (
@@ -74,6 +76,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/my-items" element={<ProtectedRoute><ErrorBoundary><Stuff2SoldConsignor /></ErrorBoundary></ProtectedRoute>} />
           <Route
             path="/"
             element={
@@ -125,6 +128,7 @@ export default function App() {
             <Route path="bitcoin" element={<AdminRoute><Bitcoin /></AdminRoute>} />
             <Route path="calls" element={<AdminRoute><ErrorBoundary><Calls /></ErrorBoundary></AdminRoute>} />
             <Route path="rank-expand" element={<AdminRoute><ErrorBoundary><RankExpand /></ErrorBoundary></AdminRoute>} />
+            <Route path="stuff2sold" element={<AdminRoute><ErrorBoundary><Stuff2Sold /></ErrorBoundary></AdminRoute>} />
             <Route path="finances" element={<PermRoute permission="can_view_finances"><ErrorBoundary><Finances /></ErrorBoundary></PermRoute>} />
             <Route path="bank-dashboard" element={<PermRoute permission="can_view_bank_dashboard"><ErrorBoundary><BankDashboard /></ErrorBoundary></PermRoute>} />
             <Route path="bookkeeping" element={<PermRoute permission="can_view_bookkeeping"><ErrorBoundary><Bookkeeping /></ErrorBoundary></PermRoute>} />
