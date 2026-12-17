@@ -33,6 +33,7 @@ function Item({ it, i, a, set }) {
           <span className="font-extrabold text-[#e4002b] mr-1.5">{i + 1}</span>{it.title}
         </h2>
         {it.condition && <p className="text-sm text-slate-500 mt-1">Condition: {it.condition}</p>}
+        {it.description && <p className="text-sm text-slate-600 mt-1 line-clamp-3">{it.description}</p>}
         <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2">
           <div className="text-xs text-slate-500"><strong className="block text-2xl leading-tight text-slate-900 font-extrabold">{it.ask == null ? 'Not set' : money(it.ask)}</strong>Asking</div>
           <div className="text-xs text-slate-500"><strong className="block text-2xl leading-tight text-slate-900 font-extrabold">{lowText(it.low)}</strong>Lowest</div>
@@ -52,7 +53,7 @@ function Item({ it, i, a, set }) {
               Prices look good
             </label>
             <button type="button" onClick={() => set(it.id, { edit: !open })} className="mt-1 min-h-[44px] font-semibold text-slate-800 underline underline-offset-2">
-              {open ? 'Hide' : 'Change price or add a note'}
+              {open ? 'Hide' : 'Change price, title or description'}
             </button>
             {open && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-1">
@@ -61,6 +62,12 @@ function Item({ it, i, a, set }) {
                 </label>
                 <label className="text-xs text-slate-500">Your lowest price
                   <input inputMode="numeric" placeholder={it.low ?? ''} value={a.low} onChange={(e) => set(it.id, { low: e.target.value })} className="mt-1 w-full text-base p-2.5 border-2 border-slate-200 rounded-xl text-slate-900" />
+                </label>
+                <label className="text-xs text-slate-500 sm:col-span-2">Title
+                  <input value={a.title ?? it.title} onChange={(e) => set(it.id, { title: e.target.value })} className="mt-1 w-full text-base p-2.5 border-2 border-slate-200 rounded-xl text-slate-900" />
+                </label>
+                <label className="text-xs text-slate-500 sm:col-span-2">Description
+                  <textarea value={a.description ?? it.description} onChange={(e) => set(it.id, { description: e.target.value })} className="mt-1 w-full min-h-[96px] text-base p-2.5 border-2 border-slate-200 rounded-xl text-slate-900" />
                 </label>
                 <label className="text-xs text-slate-500 sm:col-span-2">Note
                   <textarea placeholder="Anything I should know?" value={a.note} onChange={(e) => set(it.id, { note: e.target.value })} className="mt-1 w-full min-h-[64px] text-base p-2.5 border-2 border-slate-200 rounded-xl text-slate-900" />
@@ -99,7 +106,7 @@ export default function Stuff2SoldPrices() {
 
   const changed = items.filter((it) => {
     const a = get(it.id)
-    return a.approve || a.ask.trim() || a.low.trim() || a.note.trim()
+    return a.approve || a.ask.trim() || a.low.trim() || a.note.trim() || (a.title != null && a.title.trim() !== it.title) || (a.description != null && a.description.trim() !== it.description)
   })
 
   async function send() {
@@ -107,7 +114,7 @@ export default function Stuff2SoldPrices() {
     try {
       const answers = changed.map((it) => {
         const a = get(it.id)
-        return { itemId: it.id, approve: a.approve, ask: a.ask.trim() || undefined, low: a.low.trim() || undefined, note: a.note.trim() || undefined }
+        return { itemId: it.id, approve: a.approve, title: a.title != null && a.title.trim() !== it.title ? a.title.trim() : undefined, description: a.description != null && a.description.trim() !== it.description ? a.description.trim() : undefined, ask: a.ask.trim() || undefined, low: a.low.trim() || undefined, note: a.note.trim() || undefined }
       })
       setDone(await call({ action: 'submit', link, answers }))
     } catch (e) {
@@ -159,7 +166,7 @@ export default function Stuff2SoldPrices() {
 
             <ol className="list-decimal pl-5 pt-4 space-y-1">
               <li>Tick <b>Prices look good</b> on each item you are happy with.</li>
-              <li>To change one, tap <b>Change price or add a note</b> and type what you would like.</li>
+              <li>To change one, tap <b>Change price, title or description</b> and type what you would like.</li>
               <li>Tap <b>Send my answers</b> at the bottom.</li>
             </ol>
             <button type="button" onClick={() => items.forEach((it) => !it.approved && !it.requestWaiting && set(it.id, { approve: true }))} className="mt-3 min-h-[44px] px-4 rounded-xl border-2 border-slate-900 font-semibold">Tick all as good</button>
