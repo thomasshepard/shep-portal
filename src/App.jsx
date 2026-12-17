@@ -65,6 +65,7 @@ import MarketExplorer from './pages/MarketExplorer'
 import WorkstreamShare from './pages/WorkstreamShare'
 import Stuff2Sold from './pages/Stuff2Sold'
 import Stuff2SoldConsignor from './pages/Stuff2SoldConsignor'
+import Stuff2SoldPrices from './pages/Stuff2SoldPrices'
 
 export default function App() {
   return (
@@ -186,6 +187,7 @@ export default function App() {
             <Route path="jobs" element={<AdminRoute><ErrorBoundary><JobSearch /></ErrorBoundary></AdminRoute>} />
           </Route>
           <Route path="maintenance-request" element={<MaintenanceSubmit />} />
+          <Route path="s2s-prices/:link" element={<ErrorBoundary><Stuff2SoldPrices /></ErrorBoundary>} />
           <Route path="share/:token" element={<WorkstreamShare />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>

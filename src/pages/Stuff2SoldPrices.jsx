@@ -1,0 +1,186 @@
+// Private, no-login price approval page for a Stuff2Sold consignor. Opened from
+// a link Thomas sends (#/s2s-prices/<link>). The link is the only credential;
+// everything goes through the stuff2sold-prices edge function, which only
+// returns this person's items and only saves their answers.
+import { useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+
+const money = (n) => '$' + Math.round(n).toLocaleString('en-US')
+const lowText = (n) => (n == null ? 'Not set' : n > 0 ? money(n) : 'Free')
+
+async function call(body) {
+  const { data, error } = await supabase.functions.invoke('stuff2sold-prices', { body })
+  if (error) {
+    let msg = ''
+    try { msg = (await error.context?.json?.())?.error } catch { /* ignore */ }
+    throw new Error(msg || 'Something went wrong. Try again in a minute.')
+  }
+  return data
+}
+
+function Item({ it, i, a, set }) {
+  const open = a.edit
+  return (
+    <li className={`grid grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[120px_minmax(0,1fr)] gap-3.5 py-5 border-t border-slate-200 ${a.approve ? 'bg-emerald-50/40' : ''}`}>
+      {it.photo ? (
+        <img src={it.photo} alt={it.title} className="w-24 h-32 sm:w-[120px] sm:h-[150px] object-cover rounded-xl bg-slate-100" />
+      ) : (
+        <div className="w-24 h-32 sm:w-[120px] sm:h-[150px] rounded-xl border-2 border-dashed border-slate-200 flex items-center justify-center text-center text-xs text-slate-500 p-2">Photo coming</div>
+      )}
+      <div className="min-w-0">
+        <h2 className="text-lg leading-tight font-semibold text-slate-900">
+          <span className="font-extrabold text-[#e4002b] mr-1.5">{i + 1}</span>{it.title}
+        </h2>
+        {it.condition && <p className="text-sm text-slate-500 mt-1">Condition: {it.condition}</p>}
+        <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2">
+          <div className="text-xs text-slate-500"><strong className="block text-2xl leading-tight text-slate-900 font-extrabold">{it.ask == null ? 'Not set' : money(it.ask)}</strong>Asking</div>
+          <div className="text-xs text-slate-500"><strong className="block text-2xl leading-tight text-slate-900 font-extrabold">{lowText(it.low)}</strong>Lowest</div>
+        </div>
+        {it.ask != null && (
+          <p className="text-sm text-slate-700 mt-1.5">You get about <b>{money(it.ask * 0.85)}</b> if it sells at asking.</p>
+        )}
+
+        {it.requestWaiting ? (
+          <p className="mt-3 text-sm font-semibold text-amber-700">Thomas already has your change for this one.</p>
+        ) : it.approved ? (
+          <p className="mt-3 text-sm font-semibold text-emerald-700">You already said this price is good.</p>
+        ) : (
+          <>
+            <label className={`mt-3 flex items-center gap-2.5 min-h-[44px] px-3 py-1.5 w-fit rounded-xl border-2 font-semibold cursor-pointer ${a.approve ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-800'}`}>
+              <input type="checkbox" className="w-6 h-6 accent-emerald-600" checked={a.approve} onChange={(e) => set(it.id, { approve: e.target.checked })} />
+              Prices look good
+            </label>
+            <button type="button" onClick={() => set(it.id, { edit: !open })} className="mt-1 min-h-[44px] font-semibold text-slate-800 underline underline-offset-2">
+              {open ? 'Hide' : 'Change price or add a note'}
+            </button>
+            {open && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-1">
+                <label className="text-xs text-slate-500">Your asking price
+                  <input inputMode="numeric" placeholder={it.ask ?? ''} value={a.ask} onChange={(e) => set(it.id, { ask: e.target.value })} className="mt-1 w-full text-base p-2.5 border-2 border-slate-200 rounded-xl text-slate-900" />
+                </label>
+                <label className="text-xs text-slate-500">Your lowest price
+                  <input inputMode="numeric" placeholder={it.low ?? ''} value={a.low} onChange={(e) => set(it.id, { low: e.target.value })} className="mt-1 w-full text-base p-2.5 border-2 border-slate-200 rounded-xl text-slate-900" />
+                </label>
+                <label className="text-xs text-slate-500 sm:col-span-2">Note
+                  <textarea placeholder="Anything I should know?" value={a.note} onChange={(e) => set(it.id, { note: e.target.value })} className="mt-1 w-full min-h-[64px] text-base p-2.5 border-2 border-slate-200 rounded-xl text-slate-900" />
+                </label>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </li>
+  )
+}
+
+export default function Stuff2SoldPrices() {
+  const { link } = useParams()
+  const [data, setData] = useState(null)
+  const [err, setErr] = useState('')
+  const [ans, setAns] = useState({})
+  const [sending, setSending] = useState(false)
+  const [done, setDone] = useState(null)
+
+  useEffect(() => {
+    document.title = 'Your Stuff2Sold prices'
+    call({ action: 'get', link }).then(setData).catch((e) => setErr(e.message))
+  }, [link])
+
+  const get = (id) => ans[id] ?? { approve: false, edit: false, ask: '', low: '', note: '' }
+  const set = (id, patch) => setAns((p) => ({ ...p, [id]: { ...get(id), ...patch } }))
+
+  const items = useMemo(() => data?.items ?? [], [data])
+  const totals = useMemo(() => {
+    let ask = 0, low = 0
+    for (const it of items) { ask += it.ask ?? 0; low += it.low ?? 0 }
+    return { ask, low, keep: ask * 0.85 }
+  }, [items])
+
+  const changed = items.filter((it) => {
+    const a = get(it.id)
+    return a.approve || a.ask.trim() || a.low.trim() || a.note.trim()
+  })
+
+  async function send() {
+    setSending(true); setErr('')
+    try {
+      const answers = changed.map((it) => {
+        const a = get(it.id)
+        return { itemId: it.id, approve: a.approve, ask: a.ask.trim() || undefined, low: a.low.trim() || undefined, note: a.note.trim() || undefined }
+      })
+      setDone(await call({ action: 'submit', link, answers }))
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-white text-slate-900">
+      <header className="bg-[#e4002b] text-white px-4 pt-5 pb-6">
+        <div className="max-w-3xl mx-auto">
+          <p className="font-extrabold text-sm mb-3.5">Stuff2Sold</p>
+          <h1 className="font-extrabold text-3xl sm:text-5xl leading-[1.05] mb-3">
+            {data ? `Your ${items.length} item${items.length === 1 ? ' is' : 's are'} priced and ready for your OK` : 'Your Stuff2Sold prices'}
+          </h1>
+          {data && (
+            <p className="max-w-[60ch]">
+              Hi {data.name}! The first price is what I will list it for. The lowest is the least I will take without checking with you. Tick the ones that look good, change any you want, then send your answers at the bottom.
+            </p>
+          )}
+        </div>
+      </header>
+
+      <main className="max-w-3xl mx-auto px-4">
+        {err && !data && <p className="py-10 text-lg">{err}</p>}
+        {!data && !err && <p className="py-10 text-slate-500">Loading your items...</p>}
+
+        {data && done && (
+          <div className="my-10 p-5 rounded-2xl bg-emerald-50 border border-emerald-200">
+            <h2 className="text-2xl font-extrabold text-emerald-800 mb-2">Thank you! I got your answers.</h2>
+            <p className="text-slate-700">
+              {done.approved > 0 && `${done.approved} price${done.approved === 1 ? '' : 's'} approved. `}
+              {done.changes > 0 && `${done.changes} change${done.changes === 1 ? '' : 's'} sent to Thomas to look at. `}
+              {done.skipped > 0 && `${done.skipped} left alone because Thomas already has a change for it. `}
+              You can close this page.
+            </p>
+          </div>
+        )}
+
+        {data && !done && (
+          <>
+            <div className="grid grid-cols-3 gap-px bg-slate-200 border-b-[3px] border-slate-900">
+              {[['Total asking', money(totals.ask)], ['Total lowest', money(totals.low)], ['You get at asking', money(totals.keep)]].map(([k, v]) => (
+                <div key={k} className="bg-white px-3 py-3.5"><b className="block text-2xl sm:text-3xl font-extrabold leading-tight">{v}</b><span className="text-xs text-slate-500">{k}</span></div>
+              ))}
+            </div>
+
+            <ol className="list-decimal pl-5 pt-4 space-y-1">
+              <li>Tick <b>Prices look good</b> on each item you are happy with.</li>
+              <li>To change one, tap <b>Change price or add a note</b> and type what you would like.</li>
+              <li>Tap <b>Send my answers</b> at the bottom.</li>
+            </ol>
+            <button type="button" onClick={() => items.forEach((it) => !it.approved && !it.requestWaiting && set(it.id, { approve: true }))} className="mt-3 min-h-[44px] px-4 rounded-xl border-2 border-slate-900 font-semibold">Tick all as good</button>
+
+            <ul className="mt-2">
+              {items.map((it, i) => <Item key={it.id} it={it} i={i} a={get(it.id)} set={set} />)}
+            </ul>
+            {items.length === 0 && <p className="py-8 text-slate-600">You have no items waiting on prices right now.</p>}
+
+            <section className="my-6 mb-10 p-5 bg-slate-100 rounded-2xl border-t-[6px] border-[#e4002b]">
+              <h2 className="text-2xl font-extrabold mb-2">Send me your answers</h2>
+              <p className="text-slate-700">{changed.length ? `You are sending answers on ${changed.length} item${changed.length === 1 ? '' : 's'}.` : 'Tick or change at least one item first.'}</p>
+              {err && <p className="mt-2 font-semibold text-red-700" role="alert">{err}</p>}
+              <button type="button" disabled={!changed.length || sending} onClick={send} className="mt-3 min-h-[48px] px-6 rounded-xl bg-[#e4002b] text-white font-semibold text-base disabled:opacity-40">
+                {sending ? 'Sending...' : 'Send my answers'}
+              </button>
+              <p className="mt-3 text-sm text-slate-500">Nothing is saved until you tap this button.</p>
+            </section>
+          </>
+        )}
+      </main>
+    </div>
+  )
+}
