@@ -15,6 +15,7 @@
 //              approve  : ticks "Price approved" on that item
 //              ask/low  : creates one Price Requests row (Status "New") so
 //                         Thomas decides. The item's own prices never change.
+//              title/description edits go into the same request row's note.
 // Uses the existing AIRTABLE_PAT secret. Never returns it.
 
 const AIRTABLE_PAT = Deno.env.get('AIRTABLE_PAT') ?? ''
@@ -33,6 +34,8 @@ const IF = {
   condition: 'fldQyEdpcnY2fNa87',
   titleAi: 'fldIx4Io3oM8jKoQR',
   titleBackup: 'fldpxz2uR3H2akBke',
+  descAi: 'fldlzYzbYuv8DSOpp',
+  descBackup: 'fldqU1vqWwssozKe6',
   listPrice: 'fldAu0Dfslb84FFwz',
   floor: 'fldGs7JI8LYdtC1jK',
   approved: 'fld0RhGgVNKhtiNEc',
@@ -148,6 +151,10 @@ async function myOpenItems(consignor: any) {
   return items.filter((r) => arr(r.fields[IF.owner]).includes(consignor.id) && OPEN_STATUSES.has(str(r.fields[IF.status]) || 'Intake'))
 }
 
+function itemDesc(f: Record<string, unknown>) {
+  return str(f[IF.descAi]).trim() || str(f[IF.descBackup]).trim()
+}
+
 function itemTitle(f: Record<string, unknown>) {
   return str(f[IF.titleAi]).trim() || str(f[IF.titleBackup]).trim() || str(f[IF.name]).trim() || 'Item'
 }
@@ -169,6 +176,7 @@ async function actionGet(consignor: any) {
       return {
         id: r.id,
         title: itemTitle(f),
+        description: itemDesc(f),
         condition: str(f[IF.condition]),
         ask: num(f[IF.listPrice]),
         low: num(f[IF.floor]),
@@ -209,7 +217,11 @@ async function actionSubmit(consignor: any, body: any) {
     const ask = wholeDollars(a?.ask)
     const low = wholeDollars(a?.low)
     const note = String(a?.note ?? '').trim().slice(0, 500)
-    const changed = ask != null || low != null || note !== ''
+    const newTitle = String(a?.title ?? '').trim().slice(0, 150)
+    const newDesc = String(a?.description ?? '').trim().slice(0, 1500)
+    const titleChanged = newTitle !== '' && newTitle !== itemTitle(item.fields)
+    const descChanged = newDesc !== '' && newDesc !== itemDesc(item.fields)
+    const changed = ask != null || low != null || note !== '' || titleChanged || descChanged
 
     if (changed) {
       if ((ask != null && (ask < 0 || ask > 100000)) || (low != null && (low < 0 || low > 100000))) {
@@ -224,6 +236,8 @@ async function actionSubmit(consignor: any, body: any) {
         ask != null ? `Asking: $${ask}` : '',
         low != null ? `Lowest: ${low > 0 ? '$' + low : 'free'}` : '',
         curAsk != null || curLow != null ? `(now ${curAsk != null ? '$' + curAsk : '?'} / ${curLow != null ? '$' + curLow : '?'})` : '',
+        titleChanged ? `New title: ${newTitle}` : '',
+        descChanged ? `New description: ${newDesc}` : '',
         note ? `Note: ${note}` : '',
       ].filter(Boolean)
       toRequest.push({
@@ -231,8 +245,8 @@ async function actionSubmit(consignor: any, body: any) {
           [RF.name]: `${itemTitle(item.fields)}: from price page`.slice(0, 120),
           [RF.item]: [itemId],
           [RF.direction]: direction,
-          [RF.price]: newAsk ?? 0,
-          [RF.note]: bits.join('. ').slice(0, 1000),
+          [RF.price]: newAsk ?? curAsk ?? 0,
+          [RF.note]: bits.join('\n').slice(0, 4000),
           [RF.status]: 'New',
         },
       })
