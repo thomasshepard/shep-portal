@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Package, ExternalLink, RefreshCw, Search, Check, X, ArrowUp, ArrowDown } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Package, Link2, ExternalLink, RefreshCw, Search, Check, X, ArrowUp, ArrowDown } from 'lucide-react'
 import {
   ITEM, CONSIGNOR, REQUEST, STATUSES, ACTIVE_STATUSES, STATUS_BADGE,
   str, num, arr, money, shortDate, daysUntil, itemTitle, thumbUrl,
@@ -211,12 +212,20 @@ export default function Stuff2Sold() {
           <Package className="text-blue-600" size={24} />
           <h1 className="text-xl font-semibold text-slate-900">Stuff2Sold</h1>
         </div>
-        <button
-          type="button" onClick={load} disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-700 disabled:opacity-50"
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
-        </button>
+        <div className="flex gap-2">
+          <Link
+            to="/stuff2sold/links"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-700"
+          >
+            <Link2 size={14} /> Review links
+          </Link>
+          <button
+            type="button" onClick={load} disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-700 disabled:opacity-50"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-2 mb-4">

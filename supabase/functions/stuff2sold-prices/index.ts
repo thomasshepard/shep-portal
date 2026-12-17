@@ -21,7 +21,15 @@
 //              consignor link). Adds the file to that item's Photos (append only) and
 //              returns the consignor's name. Leaves the item alone if the tag matches
 //              zero or several items, or the item has anything but one owner.
+//   links   -> admin only. Needs a logged-in Shep Portal admin's Supabase JWT (checked
+//              here with requireAdmin, since the function runs with --no-verify-jwt).
+//              Returns each consignor with open items: name, signed link token,
+//              approved / total counts, and how many change requests are waiting.
+//              Signs with the same S2S_LINK_SECRET, so links match the live ones.
+//              The secret never leaves the function.
 // Uses the existing AIRTABLE_PAT secret. Never returns it.
+
+import { requireAdmin, AuthError } from '../_shared/auth.ts'
 
 const AIRTABLE_PAT = Deno.env.get('AIRTABLE_PAT') ?? ''
 const LINK_SECRET = Deno.env.get('S2S_LINK_SECRET') ?? ''
@@ -205,6 +213,40 @@ async function actionPhoto(req: Request, body: any) {
   return { ok: true, consignor, itemId: rec.id, item: str(rec.fields[IF.name]), already, dryRun: body?.dryRun === true }
 }
 
+// ---- admin: review links -------------------------------------------------
+
+async function actionLinks(req: Request) {
+  await requireAdmin(req)
+  if (!LINK_SECRET || !AIRTABLE_PAT) throw new HttpError('This page is not ready yet.', 503)
+  const [consignors, items, requests] = await Promise.all([
+    fetchAll(CONSIGNORS, [CF.name]),
+    fetchAll(ITEMS, [IF.owner, IF.status, IF.approved]),
+    fetchAll(PRICE_REQUESTS, [RF.item], `{Status} = 'New'`),
+  ])
+  const waiting = new Set<string>()
+  for (const r of requests) for (const id of arr(r.fields[RF.item])) waiting.add(id)
+
+  const stats = new Map<string, { total: number; approved: number; waiting: number }>()
+  for (const r of items) {
+    if (!OPEN_STATUSES.has(str(r.fields[IF.status]) || 'Intake')) continue
+    for (const owner of arr(r.fields[IF.owner])) {
+      const s = stats.get(owner) ?? { total: 0, approved: 0, waiting: 0 }
+      s.total++
+      if (r.fields[IF.approved] === true) s.approved++
+      if (waiting.has(r.id)) s.waiting++
+      stats.set(owner, s)
+    }
+  }
+  const out = []
+  for (const c of consignors) {
+    const s = stats.get(c.id)
+    if (!s) continue
+    out.push({ id: c.id, name: str(c.fields[CF.name]).trim() || 'Unnamed', link: `${c.id}.${await sign(c.id)}`, ...s })
+  }
+  out.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+  return { consignors: out }
+}
+
 // ---- actions --------------------------------------------------------------
 
 async function actionGet(consignor: any) {
@@ -320,11 +362,13 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json().catch(() => ({}))
     if (body?.action === 'photo') return json(await actionPhoto(req, body))
+    if (body?.action === 'links') return json(await actionLinks(req))
     const consignor = await loadConsignor(await consignorIdFromLink(body?.link))
     if (body?.action === 'get') return json(await actionGet(consignor))
     if (body?.action === 'submit') return json(await actionSubmit(consignor, body))
     return json({ error: 'Unknown action' }, 400)
   } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status)
     if (err instanceof HttpError) return json({ error: err.message }, err.status)
     console.error('[stuff2sold-prices] error:', err)
     return json({ error: 'Something went wrong. Try again in a minute.' }, 500)
