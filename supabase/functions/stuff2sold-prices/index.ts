@@ -16,10 +16,16 @@
 //              ask/low  : creates one Price Requests row (Status "New") so
 //                         Thomas decides. The item's own prices never change.
 //              title/description edits go into the same request row's note.
+//   photo   -> { tag, filename, contentType, file(base64), dryRun? } for the PC photo
+//              inbox job only. Needs header x-photo-secret = S2S_PHOTO_SECRET (not a
+//              consignor link). Adds the file to that item's Photos (append only) and
+//              returns the consignor's name. Leaves the item alone if the tag matches
+//              zero or several items, or the item has anything but one owner.
 // Uses the existing AIRTABLE_PAT secret. Never returns it.
 
 const AIRTABLE_PAT = Deno.env.get('AIRTABLE_PAT') ?? ''
 const LINK_SECRET = Deno.env.get('S2S_LINK_SECRET') ?? ''
+const PHOTO_SECRET = Deno.env.get('S2S_PHOTO_SECRET') ?? ''
 const AT_BASE = 'https://api.airtable.com/v0/appWI1eTJsaNLu5EY'
 
 const ITEMS = 'tbl64TlJvUQwhEm2A'
@@ -29,6 +35,7 @@ const PRICE_REQUESTS = 'tblp0kcpEGa0PU7RA'
 const IF = {
   name: 'fldmi6TN4gAnOWFiI',
   photos: 'flduBUVj9LBhj9Ijg',
+  tag: 'fldKF2K3BkKjZPvR7',
   owner: 'fldkJLrlZVlFqQv7X',
   status: 'fldWvczGMShD6lWIT',
   condition: 'fldQyEdpcnY2fNa87',
@@ -106,7 +113,8 @@ async function consignorIdFromLink(link: unknown) {
 // ---- Airtable -------------------------------------------------------------
 
 async function at(path: string, init: RequestInit = {}) {
-  const res = await fetch(`${AT_BASE}/${path}`, {
+  const url = path.startsWith('__CONTENT__') ? `https://content.airtable.com/v0/appWI1eTJsaNLu5EY/${path.slice(11)}` : `${AT_BASE}/${path}`
+  const res = await fetch(url, {
     ...init,
     headers: { Authorization: `Bearer ${AIRTABLE_PAT}`, 'Content-Type': 'application/json' },
   })
@@ -157,6 +165,44 @@ function itemDesc(f: Record<string, unknown>) {
 
 function itemTitle(f: Record<string, unknown>) {
   return str(f[IF.titleAi]).trim() || str(f[IF.titleBackup]).trim() || str(f[IF.name]).trim() || 'Item'
+}
+
+// ---- photo upload (PC job) ------------------------------------------------
+
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic'])
+
+async function actionPhoto(req: Request, body: any) {
+  if (!PHOTO_SECRET || !AIRTABLE_PAT) throw new HttpError('Photo upload is not set up.', 503)
+  if (!sameText(String(req.headers.get('x-photo-secret') ?? ''), PHOTO_SECRET)) throw new HttpError('Not allowed.', 403)
+  const tag = Number(body?.tag)
+  const filename = String(body?.filename ?? '').replace(/[\\/]/g, '').slice(0, 120)
+  const contentType = String(body?.contentType ?? '')
+  const file = String(body?.file ?? '')
+  if (!Number.isInteger(tag) || tag < 1 || tag > 1000000) throw new HttpError('Bad tag.', 400)
+  if (!filename || !PHOTO_TYPES.has(contentType)) throw new HttpError('Bad file type.', 400)
+  if (!body?.dryRun && (!file || file.length > 7_000_000)) throw new HttpError('File missing or too big.', 400)
+
+  const p = new URLSearchParams({ returnFieldsByFieldId: 'true', filterByFormula: `{Tag #}=${tag}` })
+  p.append('fields[]', IF.owner); p.append('fields[]', IF.photos); p.append('fields[]', IF.name)
+  const recs = (await at(`${ITEMS}?${p}`)).records ?? []
+  if (recs.length !== 1) throw new HttpError(`Tag ${tag} matches ${recs.length} items.`, 404)
+  const rec = recs[0]
+  const owners = arr(rec.fields[IF.owner])
+  if (owners.length !== 1) throw new HttpError(`Tag ${tag} has ${owners.length} owners.`, 409)
+  const owner = (await fetchByIds(CONSIGNORS, [owners[0]], [CF.name]))[0]
+  const consignor = str(owner?.fields?.[CF.name]).trim()
+  if (!consignor) throw new HttpError('Owner has no name.', 409)
+
+  const size = Math.floor((file.replace(/=+$/, '').length * 3) / 4)
+  const already = arr(rec.fields[IF.photos]).some((a: any) => a.filename === filename && (body?.dryRun || a.size === size))
+  if (!body?.dryRun && !already) {
+    await at(`__CONTENT__${rec.id}/${IF.photos}/uploadAttachment`, {
+      method: 'POST',
+      body: JSON.stringify({ contentType, filename, file }),
+    })
+  }
+  console.log(`[stuff2sold-prices] photo ${filename} tag ${tag} ${body?.dryRun ? 'dry' : already ? 'already' : 'added'}`)
+  return { ok: true, consignor, itemId: rec.id, item: str(rec.fields[IF.name]), already, dryRun: body?.dryRun === true }
 }
 
 // ---- actions --------------------------------------------------------------
@@ -273,6 +319,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
   try {
     const body = await req.json().catch(() => ({}))
+    if (body?.action === 'photo') return json(await actionPhoto(req, body))
     const consignor = await loadConsignor(await consignorIdFromLink(body?.link))
     if (body?.action === 'get') return json(await actionGet(consignor))
     if (body?.action === 'submit') return json(await actionSubmit(consignor, body))
