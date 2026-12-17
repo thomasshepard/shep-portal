@@ -66,6 +66,7 @@ import WorkstreamShare from './pages/WorkstreamShare'
 import Stuff2Sold from './pages/Stuff2Sold'
 import Stuff2SoldConsignor from './pages/Stuff2SoldConsignor'
 import Stuff2SoldPrices from './pages/Stuff2SoldPrices'
+import Stuff2SoldLinks from './pages/Stuff2SoldLinks'
 
 export default function App() {
   return (
@@ -130,6 +131,7 @@ export default function App() {
             <Route path="calls" element={<AdminRoute><ErrorBoundary><Calls /></ErrorBoundary></AdminRoute>} />
             <Route path="rank-expand" element={<AdminRoute><ErrorBoundary><RankExpand /></ErrorBoundary></AdminRoute>} />
             <Route path="stuff2sold" element={<AdminRoute><ErrorBoundary><Stuff2Sold /></ErrorBoundary></AdminRoute>} />
+            <Route path="stuff2sold/links" element={<AdminRoute><ErrorBoundary><Stuff2SoldLinks /></ErrorBoundary></AdminRoute>} />
             <Route path="finances" element={<PermRoute permission="can_view_finances"><ErrorBoundary><Finances /></ErrorBoundary></PermRoute>} />
             <Route path="bank-dashboard" element={<PermRoute permission="can_view_bank_dashboard"><ErrorBoundary><BankDashboard /></ErrorBoundary></PermRoute>} />
             <Route path="bookkeeping" element={<PermRoute permission="can_view_bookkeeping"><ErrorBoundary><Bookkeeping /></ErrorBoundary></PermRoute>} />
