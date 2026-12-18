@@ -44,9 +44,24 @@ export const ITEM = {
 export const CONSIGNOR = {
   NAME:     'fldDD6PuM3754sveA',
   RATE:     'fldjwDdIjludjyCVt',
+  PHONE:    'flddNXrFQ9ZcDrDZT',
+  EMAIL:    'fldk6GQaJQcwQqw5E',
   METHOD:   'fldugA5VOKthcVKXR',
+  HANDLE:   'fld13OvcXJ63BRQlR',
+  NOTES:    'fld5i7X8r4mExUW03',
   OWED_NOW: 'fldXeSPY8GC7YbrbX',
 }
+
+export const PAYOUT = {
+  TITLE:     'fld7QQWPZtLfQ6O9M',
+  OWNER:     'fldlJx3KjrcCtA5DL',
+  AMOUNT:    'fldykk9itt2rY6uhF',
+  PAID_DATE: 'fld34krsLcpF2OtGp',
+  METHOD:    'fldAEJY1xPfC2rJq3',
+  NOTES:     'fldSvMlNR1l2K2prS',
+}
+
+export const PAYOUT_METHODS = ['Cash', 'Venmo', 'Zelle', 'Cash App', 'Check']
 
 export const REQUEST = {
   NAME:      'fldwFfGDj4NEo6uDH',
@@ -145,12 +160,20 @@ async function patch(table, recordId, fields) {
 
 /** Everything the operator page shows, in one load. */
 export async function fetchOperatorData() {
-  const [items, consignors, requests] = await Promise.all([
+  const [items, consignors, payouts, requests] = await Promise.all([
     fetchAll(TABLES.ITEMS, Object.values(ITEM)),
     fetchAll(TABLES.CONSIGNORS, Object.values(CONSIGNOR)),
-    fetchAll(TABLES.PRICE_REQUESTS, Object.values(REQUEST), { filterByFormula: '{Status} = "New"' }),
+    fetchAll(TABLES.PAYOUTS, Object.values(PAYOUT)),
+    fetchAll(TABLES.PRICE_REQUESTS, Object.values(REQUEST)),
   ])
-  return { items, consignors, requests }
+  return { items, consignors, payouts, requests }
+}
+
+export function updateConsignorPayout(consignorId, { method, handle }) {
+  return patch(TABLES.CONSIGNORS, consignorId, {
+    [CONSIGNOR.METHOD]: method || null,
+    [CONSIGNOR.HANDLE]: (handle ?? '').trim(),
+  })
 }
 
 /** Accept: set the item's Asking price to the requested price, then mark the request. */
