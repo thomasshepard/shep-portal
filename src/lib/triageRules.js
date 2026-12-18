@@ -21,6 +21,8 @@
 import { fetchAllRecords, updateRecord, PM_BASE_ID, CHICKENS_BASE_ID, DOCS_BASE_ID, airtableFetch } from './airtable.js'
 import { fetchTasks, updateTask, FIELDS as TASK_FIELDS } from './tasks.js'
 import { supabase } from './supabase.js'
+import { fetchRentInvoicePayments } from './rentPayments.js'
+import { RENT_TABLES } from './rentInvoices.js'
 
 const LLC_BASE_ID = import.meta.env.VITE_AIRTABLE_BASE_ID
 
@@ -145,7 +147,13 @@ export const TRIAGE_RULES = [
     label: 'Rent overdue',
     enabled: true,
     fetch: async (cache) =>
-      cache.get('invoicePayments', () => fetchAll('Invoices Payments', {}, PM_BASE_ID)),
+      cache.get('invoicePayments', async () => {
+        const [legacy, rent] = await Promise.all([
+          fetchAll('Invoices Payments', {}, PM_BASE_ID),
+          fetchRentInvoicePayments(),
+        ])
+        return [...legacy, ...rent]
+      }),
     evaluate: (record, today) => {
       const f = record.fields || {}
       const status = safeStr(f.Status)
@@ -160,7 +168,7 @@ export const TRIAGE_RULES = [
         source: 'Lease',
         sourceRecordId: record.id,
         sourceBaseId: PM_BASE_ID,
-        sourceTable: 'Invoices Payments',
+        sourceTable: record.source === 'lease-invoice' ? RENT_TABLES.leaseInvoice : 'Invoices Payments',
         identifier: propName,
         whatShouldBeTrue: `Rent payment received — ${safeStr(f['Month Due'] || f['Name'])}`,
         expectedDate: due,

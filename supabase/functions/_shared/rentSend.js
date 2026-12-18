@@ -64,7 +64,7 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, data, toda
           [LI.kind]: 'Rent',
           [LI.amountDue]: row.cents / 100,
           [LI.dueDate]: row.dueDate,
-          [LI.rentSchedule]: [row.scheduleId],
+          ...(row.scheduleId ? { [LI.rentSchedule]: [row.scheduleId] } : {}),
           [LI.leaseAgreements]: [row.leaseId],
           [LI.tenant]: [row.payerId],
           [LI.property]: [row.propertyId],
@@ -128,7 +128,7 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, data, toda
           metadata: {
             source: 'shep_portal_rent',
             lease_invoice_id: leaseInvoiceId,
-            schedule_id: row.scheduleId,
+            schedule_id: row.scheduleId || '',
             lease_id: row.leaseId,
             property: row.address,
             run_key: row.runKey,

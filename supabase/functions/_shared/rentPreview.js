@@ -9,6 +9,7 @@ import {
   fromCents,
   fmtUsd
 } from './rentMath.js'
+import { leaseTerms, leaseNextDue, lateFeeDate, lateFeeCents } from './rentLease.js'
 
 export function buildPreview(data, today) {
   const leaseMap = new Map(data.leases.map(r => [r.id, r]))
@@ -273,6 +274,93 @@ export function buildPreview(data, today) {
     }
   }
 
+  // Lease-driven rows: Billing On leases with no active Rent Schedule row get
+  // amount, due day and payer straight from the lease (exceptions keep a schedule row).
+  const scheduledLeaseIds = new Set(groups.keys())
+  const readiness = []
+
+  for (const lease of data.leases) {
+    const lf = lease.fields
+    if (lf.Status === 'Closed') continue
+
+    const unit = unitMap.get((lf.Property || [])[0])
+    const property = unit ? propertyMap.get((unit.fields.Property || [])[0]) : null
+    const payerId = (lf['Tenant Management'] || [])[0] || null
+    const payer = payerId ? tenantMap.get(payerId) : null
+    const t = leaseTerms({ lease, unit, property, payer, today })
+    const address = property?.fields.Address || ''
+    const billingOn = lf['Billing On'] === true
+    const scheduled = scheduledLeaseIds.has(lease.id)
+
+    readiness.push({
+      leaseId: lease.id,
+      address,
+      payerName: payer?.fields.Name || '',
+      email: payer?.fields.Email || '',
+      cents: t.cents,
+      amount: fromCents(t.cents),
+      dueDay: t.dueDay,
+      graceDays: t.grace,
+      lateFeeFlat: t.flatFee,
+      lateFeeCapPercent: t.capPct,
+      accountName: t.accountName,
+      billingOn,
+      scheduled,
+      ready: t.ready,
+      checks: t.checks
+    })
+
+    if (!billingOn || scheduled || !t.dueDay) continue
+
+    const dueDate = leaseNextDue(t.dueDay, today)
+    if (!isDueToSend(dueDate, undefined, today)) {
+      notDue++
+      continue
+    }
+    const key = runKey(lease.id, dueDate)
+    // An invoice made from a schedule row has a different run key, so also match
+    // on lease + due date to avoid billing the same month twice.
+    const billedForLease = data.invoices.some(inv => {
+      const i = inv.fields
+      return (i['Lease Agreements'] || []).includes(lease.id) && i['Due Date'] === dueDate &&
+        i.Status !== 'void' && !(i.Status === 'draft' && !i['Stripe Invoice ID'])
+    })
+    if (billedForLease || hasLiveInvoice(key)) {
+      notDue++
+      continue
+    }
+
+    const draftInvoice = data.invoices.find(inv => inv.fields['Run Key'] === key && inv.fields.Status === 'draft' && !inv.fields['Stripe Invoice ID'])
+
+    rows.push({
+      runKey: key,
+      scheduleId: null,
+      scheduleName: '',
+      source: 'lease',
+      leaseId: lease.id,
+      propertyId: property?.id || null,
+      unitId: unit?.id || null,
+      address,
+      payerId,
+      payerName: payer?.fields.Name || '',
+      email: payer?.fields.Email || '',
+      stripeCustomerId: payer?.fields['Stripe Customer ID'] || '',
+      account: t.account,
+      accountName: t.accountName,
+      dueDate,
+      cents: t.cents,
+      amount: fromCents(t.cents),
+      lines: t.lines,
+      paymentMethods: paymentMethodTypes(lf['Payment Methods']),
+      sendDaysBefore: 10,
+      graceDays: t.grace,
+      lateFeeDate: t.grace !== null ? lateFeeDate(dueDate, t.grace) : null,
+      lateFeeCents: lateFeeCents(t.cents, t.flatFee, t.capPct),
+      problems: t.problems,
+      resumeDraftId: draftInvoice ? draftInvoice.id : null
+    })
+  }
+
   rows.sort((a, b) => {
     if (!a.dueDate && !b.dueDate) return 0
     if (!a.dueDate) return 1
@@ -281,5 +369,5 @@ export function buildPreview(data, today) {
     return a.address.localeCompare(b.address)
   })
 
-  return { today, rows, notDue }
+  return { today, rows, notDue, readiness }
 }

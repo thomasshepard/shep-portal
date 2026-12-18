@@ -51,11 +51,16 @@ async function buildSnapshot(_userId: string) {
     try { return await airtableList(base, table, params) }
     catch (err) { console.warn('[digest] Airtable query failed for', table, '— continuing with empty:', err); return [] }
   }
-  const [leases, maintTickets, payments] = await Promise.all([
+  const [leases, maintTickets, legacyPayments, rentInvoices] = await Promise.all([
     safeList(PM_BASE, 'Lease Agreements'),
     safeList(PM_BASE, 'Maintenance Requests', { filterByFormula: "AND(NOT({Status}='Closed'), NOT({Status}='Resolved'))" }),
     safeList(PM_BASE, 'Invoices Payments', { filterByFormula: "{Status}='Overdue'" }),
+    // New rent invoices (Lease Invoice): unpaid past the due date. 'processing' means the tenant has started paying.
+    safeList(PM_BASE, 'tblvBW1tHvXrjL6Go', {
+      filterByFormula: "AND(OR({Status}='open',{Status}='past_due',{Status}='failed',{Status}='disputed'), NOT({Due Date}=BLANK()), IS_BEFORE({Due Date}, TODAY()))",
+    }),
   ])
+  const payments = [...legacyPayments, ...rentInvoices.map((r: any) => ({ fields: { Amount: r.fields['Amount Due'] } }))]
   const expiringSoon = leases.filter(l => {
     const ed = l.fields['End Date']; if (!ed) return false
     const d = daysBetween(today, ed); return d >= 0 && d <= 30

@@ -15,6 +15,71 @@ const STATUS_CHIP = {
   uncollectible: 'bg-gray-100 text-gray-700',
 }
 
+const CHECK_LABELS = [
+  ['stripeAccount', 'Stripe account'],
+  ['payer', 'Payer and email'],
+  ['rent', 'Rent amount'],
+  ['dueDay', 'Due day'],
+  ['graceLateFee', 'Grace and late fee'],
+]
+
+function ReadinessTable({ leases }) {
+  if (!leases?.length) return null
+  const readyCount = leases.filter(l => l.ready).length
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 p-5">
+      <div className="flex items-center justify-between mb-1">
+        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Billing readiness</h2>
+        <span className="text-sm text-gray-500">{readyCount} of {leases.length} ready</span>
+      </div>
+      <p className="text-xs text-gray-400 mb-4">
+        Amount, due day, grace and late fee are read from the lease and unit. A lease can only be sent when every check is green.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="bg-gray-50 border-b border-gray-100">
+              <th className="text-left px-3 py-2 font-medium text-gray-600">Lease</th>
+              {CHECK_LABELS.map(([, label]) => (
+                <th key={label} className="text-left px-3 py-2 font-medium text-gray-600">{label}</th>
+              ))}
+              <th className="text-left px-3 py-2 font-medium text-gray-600">Billing</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {leases.map(l => (
+              <tr key={l.leaseId} className="align-top">
+                <td className="px-3 py-2">
+                  <p className="text-gray-900">{l.address || 'No property'}</p>
+                  <p className="text-xs text-gray-400">{l.payerName || 'No payer'}</p>
+                </td>
+                {CHECK_LABELS.map(([key]) => {
+                  const c = l.checks?.[key]
+                  return (
+                    <td key={key} className="px-3 py-2">
+                      <span className={`inline-block px-2 py-0.5 rounded-full text-xs ${c?.ok ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800'}`}>
+                        {c?.ok ? 'OK' : 'Fix'}
+                      </span>
+                      <p className={`text-xs mt-1 ${c?.ok ? 'text-gray-500' : 'text-amber-700'}`}>{c?.detail}</p>
+                    </td>
+                  )
+                })}
+                <td className="px-3 py-2">
+                  {l.billingOn
+                    ? <span className="px-2 py-0.5 rounded-full text-xs bg-blue-100 text-blue-700">On</span>
+                    : l.ready
+                      ? <span className="text-xs text-gray-500">Ready: tick Billing On on the lease</span>
+                      : <span className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-600">Locked</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 export default function RentInvoicesPanel() {
   const [preview, setPreview] = useState(null)
   const [invoices, setInvoices] = useState([])
@@ -85,6 +150,8 @@ export default function RentInvoicesPanel() {
 
   return (
     <div className="space-y-6">
+      <ReadinessTable leases={preview?.readiness} />
+
       {/* Section 1: Due to go out */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <div className="flex items-center justify-between mb-4">
@@ -145,7 +212,10 @@ export default function RentInvoicesPanel() {
                     <td className="px-4 py-2 text-gray-900">{row.address}</td>
                     <td className="px-4 py-2 text-gray-700">{row.payerName}</td>
                     <td className="px-4 py-2 text-right font-medium text-gray-900">{fmtCurrency(row.amount)}</td>
-                    <td className="px-4 py-2 text-gray-500">{fmtDate(row.dueDate)}</td>
+                    <td className="px-4 py-2 text-gray-500">
+                      {fmtDate(row.dueDate)}
+                      {row.lateFeeDate && <p className="text-xs text-gray-400">Late fee from {fmtDate(row.lateFeeDate)}</p>}
+                    </td>
                     <td className="px-4 py-2 text-gray-500">{row.accountName || '—'}</td>
                     <td className="px-4 py-2">
                       {row.problems?.length > 0 && (

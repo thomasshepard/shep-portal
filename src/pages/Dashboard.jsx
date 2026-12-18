@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { fetchAllRecords, PM_BASE_ID, CHICKENS_BASE_ID, airtableFetch } from '../lib/airtable'
+import { fetchRentInvoicePayments } from '../lib/rentPayments'
 import { FLEET_BASE_ID, EQUIPMENT_TABLE, MAINT_TABLE, maintenanceUrgency } from '../lib/fleet'
 import { createTask } from '../lib/tasks'
 import { useAuth } from '../hooks/useAuth'
@@ -189,14 +190,15 @@ export default function Dashboard() {
       fetchAllRecords('Rental Units', {}, PM_BASE_ID),
       fetchAllRecords('Lease Agreements', { filterByFormula: `LOWER({Status})!='closed'` }, PM_BASE_ID),
       fetchAllRecords('Invoices Payments', { filterByFormula: `AND({Status}!='Paid', NOT({Due Date}=BLANK()), IS_BEFORE({Due Date}, TODAY()))` }, PM_BASE_ID),
+      fetchRentInvoicePayments(),
       fetchAllRecords('Maintenance Requests', { filterByFormula: `NOT(OR(LOWER({Status})='completed', LOWER({Status})='resolved'))` }, PM_BASE_ID),
-    ]).then(([propRes, unitsRes, leasesRes, invRes, maintRes]) => {
+    ]).then(([propRes, unitsRes, leasesRes, invRes, rentPayRes, maintRes]) => {
       const get = (r) => r.status === 'fulfilled' ? (r.value?.data || []) : []
       const result = {
         properties:     get(propRes),
         rentalUnits:    get(unitsRes),
         leases:         get(leasesRes),
-        invoicePayments:get(invRes),
+        invoicePayments:[...get(invRes), ...(rentPayRes.status === 'fulfilled' ? rentPayRes.value : []).filter(p => !['Paid', 'Voided'].includes(p.fields.Status))],
         maintenance:    get(maintRes),
       }
       setPropData(result)
@@ -302,7 +304,7 @@ export default function Dashboard() {
     const due = p.fields?.['Due Date'] ? new Date(p.fields['Due Date']) : null
     if (!due) return false
     const d = new Date(due); d.setHours(0, 0, 0, 0)
-    return s !== 'Paid' && d < today
+    return !['Paid', 'Voided', 'Payment on process'].includes(s) && d < today
   })
 
   const expiringLeases = leases.filter(l => {
