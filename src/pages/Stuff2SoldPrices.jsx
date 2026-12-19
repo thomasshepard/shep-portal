@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
+import PhotoViewer from '../components/PhotoViewer'
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US')
 const lowText = (n) => (n == null ? 'Not set' : n > 0 ? money(n) : 'Free')
@@ -21,10 +22,16 @@ async function call(body) {
 
 function Item({ it, i, a, set }) {
   const open = a.edit
+  // `photo` alone is what the older function returns.
+  const photos = it.photos ?? (it.photo ? [{ thumb: it.photo, full: it.photo }] : [])
+  const [viewing, setViewing] = useState(null)
+  const [more, setMore] = useState(false)
   return (
     <li className={`grid grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[120px_minmax(0,1fr)] gap-3.5 py-5 border-t border-slate-200 ${a.approve ? 'bg-emerald-50/40' : ''}`}>
-      {it.photo ? (
-        <img src={it.photo} alt={it.title} className="w-24 h-32 sm:w-[120px] sm:h-[150px] object-cover rounded-xl bg-slate-100" />
+      {photos.length ? (
+        <button type="button" onClick={() => setViewing(0)} aria-label={`Open photos of ${it.title}`} className="self-start">
+          <img src={photos[0].thumb} alt={it.title} loading="lazy" className="w-24 h-32 sm:w-[120px] sm:h-[150px] object-cover rounded-xl bg-slate-100" />
+        </button>
       ) : (
         <div className="w-24 h-32 sm:w-[120px] sm:h-[150px] rounded-xl border-2 border-dashed border-slate-200 flex items-center justify-center text-center text-xs text-slate-500 p-2">Photo coming</div>
       )}
@@ -33,7 +40,22 @@ function Item({ it, i, a, set }) {
           <span className="font-extrabold text-[#e4002b] mr-1.5">{i + 1}</span>{it.title}
         </h2>
         {it.condition && <p className="text-sm text-slate-500 mt-1">Condition: {it.condition}</p>}
-        {it.description && <p className="text-sm text-slate-600 mt-1 line-clamp-3">{it.description}</p>}
+        {it.description && <p className={`text-sm text-slate-600 mt-1 whitespace-pre-line ${more ? '' : 'line-clamp-3'}`}>{it.description}</p>}
+        {it.description.length > 120 && (
+          <button type="button" onClick={() => setMore(!more)} className="min-h-[32px] text-sm font-semibold text-slate-800 underline underline-offset-2">{more ? 'Show less' : 'Read all'}</button>
+        )}
+        {photos.length > 1 && (
+          <ul className="flex flex-wrap gap-1.5 mt-2">
+            {photos.map((p, n) => (
+              <li key={p.thumb}>
+                <button type="button" onClick={() => setViewing(n)} aria-label={`Open photo ${n + 1} of ${photos.length}`}>
+                  <img src={p.thumb} alt="" loading="lazy" className="w-14 h-14 object-cover rounded-lg bg-slate-100" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {viewing != null && <PhotoViewer photos={photos} start={viewing} title={it.title} onClose={() => setViewing(null)} />}
         <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2">
           <div className="text-xs text-slate-500"><strong className="block text-2xl leading-tight text-slate-900 font-extrabold">{it.ask == null ? 'Not set' : money(it.ask)}</strong>Asking</div>
           <div className="text-xs text-slate-500"><strong className="block text-2xl leading-tight text-slate-900 font-extrabold">{lowText(it.low)}</strong>Lowest</div>

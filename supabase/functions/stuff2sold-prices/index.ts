@@ -167,12 +167,15 @@ async function myOpenItems(consignor: any) {
   return items.filter((r) => arr(r.fields[IF.owner]).includes(consignor.id) && OPEN_STATUSES.has(str(r.fields[IF.status]) || 'Intake'))
 }
 
+// AI fields come back as { state, value, isStale }, not as plain text.
+const aiStr = (v: unknown) => str(v && typeof v === 'object' && 'state' in v ? (v as any).value : v).trim()
+
 function itemDesc(f: Record<string, unknown>) {
-  return str(f[IF.descAi]).trim() || str(f[IF.descBackup]).trim()
+  return aiStr(f[IF.descAi]) || str(f[IF.descBackup]).trim()
 }
 
 function itemTitle(f: Record<string, unknown>) {
-  return str(f[IF.titleAi]).trim() || str(f[IF.titleBackup]).trim() || str(f[IF.name]).trim() || 'Item'
+  return aiStr(f[IF.titleAi]) || str(f[IF.titleBackup]).trim() || str(f[IF.name]).trim() || 'Item'
 }
 
 // ---- photo upload (PC job) ------------------------------------------------
@@ -260,7 +263,9 @@ async function actionGet(consignor: any) {
   const out = items
     .map((r) => {
       const f = r.fields
-      const photo = arr(f[IF.photos])[0]
+      const photos = arr(f[IF.photos])
+        .filter((p: any) => p?.url)
+        .map((p: any) => ({ thumb: p.thumbnails?.large?.url || p.url, full: p.thumbnails?.full?.url || p.url }))
       return {
         id: r.id,
         title: itemTitle(f),
@@ -268,7 +273,8 @@ async function actionGet(consignor: any) {
         condition: str(f[IF.condition]),
         ask: num(f[IF.listPrice]),
         low: num(f[IF.floor]),
-        photo: photo?.thumbnails?.large?.url || photo?.url || '',
+        photo: photos[0]?.thumb || '',
+        photos,
         approved: f[IF.approved] === true,
         requestWaiting: waiting.has(r.id),
         intake: str(f[IF.intake]),
