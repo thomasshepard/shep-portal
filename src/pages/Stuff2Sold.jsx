@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Link } from 'react-router-dom'
-import { Package, Link2, ExternalLink, RefreshCw, Search, Check, X, ArrowUp, ArrowDown } from 'lucide-react'
+import { Package, Link2, ExternalLink, RefreshCw, Search, Check, X, ArrowUp, ArrowDown, Copy, Phone, Mail, Pencil } from 'lucide-react'
 import {
-  ITEM, CONSIGNOR, REQUEST, STATUSES, ACTIVE_STATUSES, STATUS_BADGE,
+  ITEM, CONSIGNOR, PAYOUT, REQUEST, PAYOUT_METHODS, STATUSES, ACTIVE_STATUSES, STATUS_BADGE,
   str, num, arr, money, shortDate, daysUntil, itemTitle, thumbUrl,
-  fetchOperatorData, acceptPriceRequest, declinePriceRequest,
+  fetchOperatorData, updateConsignorPayout, acceptPriceRequest, declinePriceRequest,
 } from '../lib/stuff2sold'
 
 const TABS = [
-  { key: 'active',   label: 'Active' },
-  { key: 'payouts',  label: 'Payouts due' },
-  { key: 'requests', label: 'Price requests' },
-  { key: 'all',      label: 'All items' },
+  { key: 'items',      label: 'Items' },
+  { key: 'consignors', label: 'Consignors' },
+  { key: 'payouts',    label: 'Payouts' },
+  { key: 'requests',   label: 'Price requests' },
 ]
 
 function Thumb({ src }) {
@@ -117,11 +117,129 @@ function RequestCard({ request, item, ownerName, busy, onAccept, onDecline }) {
   )
 }
 
+function ConsignorCard({ consignor, onSaved }) {
+  const f = consignor.fields
+  const name = str(f[CONSIGNOR.NAME]).trim() || 'Unnamed consignor'
+  const phone = str(f[CONSIGNOR.PHONE]).trim()
+  const email = str(f[CONSIGNOR.EMAIL]).trim()
+  const method = str(f[CONSIGNOR.METHOD]).trim()
+  const handle = str(f[CONSIGNOR.HANDLE]).trim()
+  const notes = str(f[CONSIGNOR.NOTES]).trim()
+  const owed = num(f[CONSIGNOR.OWED_NOW])
+
+  const [editing, setEditing] = useState(false)
+  const [draftMethod, setDraftMethod] = useState(method)
+  const [draftHandle, setDraftHandle] = useState(handle)
+  const [saving, setSaving] = useState(false)
+
+  function openEdit() {
+    setDraftMethod(method)
+    setDraftHandle(handle)
+    setEditing(true)
+  }
+
+  async function save() {
+    setSaving(true)
+    try {
+      await updateConsignorPayout(consignor.id, { method: draftMethod, handle: draftHandle })
+      toast.success('Payout info saved')
+      setEditing(false)
+      await onSaved()
+    } catch (e) {
+      toast.error(e.message || 'Could not save payout info')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-semibold text-slate-900 leading-snug">{name}</p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-sm">
+            {phone && (
+              <a href={`tel:${phone.replace(/[^+\d]/g, '') || phone}`} className="inline-flex items-center gap-1 text-blue-600">
+                <Phone size={13} /> {phone}
+              </a>
+            )}
+            {email && (
+              <a href={`mailto:${email}`} className="inline-flex items-center gap-1 text-blue-600 break-all">
+                <Mail size={13} /> {email}
+              </a>
+            )}
+          </div>
+        </div>
+        <div className="text-right shrink-0">
+          <p className="text-xs text-slate-500">Owed now</p>
+          <p className={`text-base font-semibold ${owed > 0 ? 'text-amber-700' : 'text-slate-900'}`}>{money(owed ?? 0)}</p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-700">
+        <span><span className="text-slate-500">Method:</span> {method || '—'}</span>
+        <span><span className="text-slate-500">Handle:</span> {handle || '—'}</span>
+      </div>
+
+      {notes && <p className="text-sm text-slate-600 whitespace-pre-line">{notes}</p>}
+
+      {editing ? (
+        <div className="pt-2 border-t border-slate-100 space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="text-xs text-slate-500">
+              Payout method
+              <select
+                value={draftMethod} onChange={e => setDraftMethod(e.target.value)}
+                className="mt-1 w-full px-2.5 py-2 rounded-lg border border-slate-300 text-base sm:text-sm bg-white text-slate-900"
+              >
+                <option value="">Not set</option>
+                {PAYOUT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-slate-500">
+              App handle
+              <input
+                type="text" value={draftHandle} onChange={e => setDraftHandle(e.target.value)}
+                placeholder="@handle, email, or phone"
+                className="mt-1 w-full px-2.5 py-2 rounded-lg border border-slate-300 text-base sm:text-sm text-slate-900"
+              />
+            </label>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button" disabled={saving} onClick={save}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium disabled:opacity-50"
+            >
+              <Check size={14} /> {saving ? 'Saving…' : 'Save'}
+            </button>
+            <button
+              type="button" disabled={saving} onClick={() => setEditing(false)}
+              className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="pt-1">
+          <button
+            type="button" onClick={openEdit}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium"
+          >
+            <Pencil size={13} /> Edit payout
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Stuff2Sold() {
-  const [data, setData] = useState({ items: [], consignors: [], requests: [] })
+  const [data, setData] = useState({ items: [], consignors: [], payouts: [], requests: [] })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState('active')
+  const [tab, setTab] = useState('items')
+  const [itemsView, setItemsView] = useState('active')
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [busyId, setBusyId] = useState('')
@@ -188,6 +306,45 @@ export default function Stuff2Sold() {
       .sort((a, b) => (num(b.fields[ITEM.TAG]) || 0) - (num(a.fields[ITEM.TAG]) || 0))
   }, [data.items, query, statusFilter, ownerNames])
 
+  const consignorsSorted = useMemo(
+    () => [...data.consignors].sort((a, b) => str(a.fields[CONSIGNOR.NAME]).localeCompare(str(b.fields[CONSIGNOR.NAME]))),
+    [data.consignors],
+  )
+
+  const paidHistory = useMemo(
+    () => [...data.payouts].sort((a, b) => str(b.fields[PAYOUT.PAID_DATE]).localeCompare(str(a.fields[PAYOUT.PAID_DATE]))),
+    [data.payouts],
+  )
+
+  const openRequests = useMemo(
+    () => data.requests.filter(r => {
+      const st = str(r.fields[REQUEST.STATUS])
+      return !st || st === 'New'
+    }),
+    [data.requests],
+  )
+
+  const requestHistory = useMemo(
+    () => data.requests
+      .filter(r => {
+        const st = str(r.fields[REQUEST.STATUS])
+        return st === 'Accepted' || st === 'Declined'
+      })
+      .sort((a, b) => str(b.fields[REQUEST.CREATED]).localeCompare(str(a.fields[REQUEST.CREATED])))
+      .slice(0, 20),
+    [data.requests],
+  )
+
+  async function copyPayoutFormLink() {
+    const link = `${window.location.origin}${window.location.pathname}#/s2s-payout`
+    try {
+      await navigator.clipboard.writeText(link)
+      toast.success('Payout form link copied')
+    } catch {
+      toast.error('Could not copy link')
+    }
+  }
+
   async function decide(request, accept) {
     setBusyId(request.id)
     try {
@@ -203,7 +360,12 @@ export default function Stuff2Sold() {
   }
 
   const listed = active.filter(i => str(i.fields[ITEM.STATUS]) === 'Listed').length
-  const counts = { active: active.length, payouts: payoutsDue.length, requests: data.requests.length, all: data.items.length }
+  const counts = {
+    items: data.items.length,
+    consignors: data.consignors.length,
+    payouts: payoutsDue.length,
+    requests: openRequests.length,
+  }
 
   return (
     <div className="max-w-3xl mx-auto p-4 sm:p-6">
@@ -239,7 +401,7 @@ export default function Stuff2Sold() {
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-3">
           <p className="text-xs text-slate-500">Price requests</p>
-          <p className={`text-xl font-semibold ${data.requests.length ? 'text-amber-600' : 'text-slate-900'}`}>{data.requests.length}</p>
+          <p className={`text-xl font-semibold ${openRequests.length ? 'text-amber-600' : 'text-slate-900'}`}>{openRequests.length}</p>
         </div>
       </div>
 
@@ -267,10 +429,69 @@ export default function Stuff2Sold() {
         <p className="text-slate-500 text-sm">Loading…</p>
       ) : (
         <>
-          {tab === 'active' && (
-            <div className="space-y-2">
-              {active.length === 0 && <p className="text-slate-500 text-sm">No items in hand right now.</p>}
-              {active.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
+          {tab === 'items' && (
+            <div className="space-y-3">
+              <div className="inline-flex rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button" onClick={() => setItemsView('active')}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium ${itemsView === 'active' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}
+                >
+                  Active <span className="opacity-70">{active.length}</span>
+                </button>
+                <button
+                  type="button" onClick={() => setItemsView('all')}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium ${itemsView === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}
+                >
+                  All items <span className="opacity-70">{data.items.length}</span>
+                </button>
+              </div>
+
+              {itemsView === 'active' ? (
+                <div className="space-y-2">
+                  {active.length === 0 && <p className="text-slate-500 text-sm">No items in hand right now.</p>}
+                  {active.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        value={query} onChange={e => setQuery(e.target.value)} placeholder="Search item, owner or tag #"
+                        className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-base sm:text-sm"
+                      />
+                    </div>
+                    <select
+                      value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+                      className="px-2 py-2.5 rounded-lg border border-slate-300 text-base sm:text-sm bg-white"
+                    >
+                      <option value="">All statuses</option>
+                      {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    {allItems.length === 0 && <p className="text-slate-500 text-sm">No items match.</p>}
+                    {allItems.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'consignors' && (
+            <div className="space-y-3">
+              <div className="flex justify-end">
+                <button
+                  type="button" onClick={copyPayoutFormLink}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-700"
+                >
+                  <Copy size={14} /> Copy payout form link
+                </button>
+              </div>
+              <div className="space-y-2">
+                {consignorsSorted.length === 0 && <p className="text-slate-500 text-sm">No consignors yet.</p>}
+                {consignorsSorted.map(c => <ConsignorCard key={c.id} consignor={c} onSaved={load} />)}
+              </div>
             </div>
           )}
 
@@ -290,48 +511,87 @@ export default function Stuff2Sold() {
                 {payoutsDue.length === 0 && <p className="text-slate-500 text-sm">Nothing owed. Every sold item is paid out.</p>}
                 {payoutsDue.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
               </div>
+
+              <div className="pt-2 space-y-2">
+                <h2 className="text-sm font-semibold text-slate-700">Paid history</h2>
+                {paidHistory.length === 0 ? (
+                  <p className="text-slate-500 text-sm">No payouts recorded yet.</p>
+                ) : (
+                  <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+                    {paidHistory.map(p => {
+                      const f = p.fields
+                      const owner = ownerNames[arr(f[PAYOUT.OWNER])[0]] || 'No owner'
+                      const paidDate = str(f[PAYOUT.PAID_DATE]).slice(0, 10)
+                      const method = str(f[PAYOUT.METHOD]).trim()
+                      const notes = str(f[PAYOUT.NOTES]).trim()
+                      return (
+                        <div key={p.id} className="px-3 py-2.5 text-sm">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-slate-900">{owner}</span>
+                            <span className="font-semibold text-slate-900">{money(f[PAYOUT.AMOUNT])}</span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-500 mt-0.5">
+                            {paidDate && <span>{paidDate}</span>}
+                            {method && <span>{method}</span>}
+                          </div>
+                          {notes && <p className="text-xs text-slate-600 mt-1 whitespace-pre-line">{notes}</p>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
           {tab === 'requests' && (
-            <div className="space-y-2">
-              {data.requests.length === 0 && <p className="text-slate-500 text-sm">No open price requests.</p>}
-              {data.requests.map(r => {
-                const item = itemsById[arr(r.fields[REQUEST.ITEM])[0]]
-                return (
-                  <RequestCard
-                    key={r.id} request={r} item={item} ownerName={item ? ownerOf(item) : ''}
-                    busy={busyId === r.id}
-                    onAccept={() => decide(r, true)}
-                    onDecline={() => decide(r, false)}
-                  />
-                )
-              })}
-            </div>
-          )}
-
-          {tab === 'all' && (
-            <div className="space-y-3">
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={query} onChange={e => setQuery(e.target.value)} placeholder="Search item, owner or tag #"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-base sm:text-sm"
-                  />
-                </div>
-                <select
-                  value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
-                  className="px-2 py-2.5 rounded-lg border border-slate-300 text-base sm:text-sm bg-white"
-                >
-                  <option value="">All statuses</option>
-                  {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </div>
+            <div className="space-y-4">
               <div className="space-y-2">
-                {allItems.length === 0 && <p className="text-slate-500 text-sm">No items match.</p>}
-                {allItems.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
+                {openRequests.length === 0 && <p className="text-slate-500 text-sm">No open price requests.</p>}
+                {openRequests.map(r => {
+                  const item = itemsById[arr(r.fields[REQUEST.ITEM])[0]]
+                  return (
+                    <RequestCard
+                      key={r.id} request={r} item={item} ownerName={item ? ownerOf(item) : ''}
+                      busy={busyId === r.id}
+                      onAccept={() => decide(r, true)}
+                      onDecline={() => decide(r, false)}
+                    />
+                  )
+                })}
               </div>
+
+              {requestHistory.length > 0 && (
+                <div className="pt-2 space-y-2">
+                  <h2 className="text-sm font-semibold text-slate-700">History</h2>
+                  <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+                    {requestHistory.map(r => {
+                      const f = r.fields
+                      const item = itemsById[arr(f[REQUEST.ITEM])[0]]
+                      const st = str(f[REQUEST.STATUS])
+                      const raise = str(f[REQUEST.DIRECTION]) === 'Raise'
+                      const note = str(f[REQUEST.NOTE]).trim()
+                      const created = str(f[REQUEST.CREATED]).slice(0, 10)
+                      return (
+                        <div key={r.id} className="px-3 py-2.5 text-sm">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-medium text-slate-900 leading-snug">{item ? itemTitle(item.fields) : 'Item not found'}</p>
+                            <span className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${st === 'Accepted' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-700'}`}>
+                              {st}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {item ? ownerOf(item) || 'Unknown owner' : 'Unknown owner'}
+                            {' · '}{raise ? 'Raise' : 'Lower'} to {money(f[REQUEST.PRICE])}
+                            {created && <> · {created}</>}
+                          </p>
+                          {note && <p className="text-xs text-slate-600 mt-1 whitespace-pre-line">“{note}”</p>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </>
