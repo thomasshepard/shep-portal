@@ -11,10 +11,15 @@
 // What it can do, and nothing else:
 //   get     -> { name, items[] }  only that consignor's open items, built field
 //              by field (no cut, no payouts, no other people's rows)
+//   approve -> { ticks: [{ itemId, approved }] }  saves each "Prices look good"
+//              tick or untick right away in "Owner approved", "Owner approved
+//              at" and "Owner approval batch". Never touches "Price approved",
+//              which is Thomas's own go-ahead to list.
 //   submit  -> { answers: [{ itemId, approve?, ask?, low?, note? }] }
-//              approve  : ticks "Price approved" on that item
+//              approve  : same as an approve tick (older page)
 //              ask/low  : creates one Price Requests row (Status "New") so
-//                         Thomas decides. The item's own prices never change.
+//                         Thomas decides, and clears the owner's tick. The
+//                         item's own prices never change.
 //              title/description edits go into the same request row's note.
 //   photo   -> { tag, filename, contentType, file(base64), dryRun? } for the PC photo
 //              inbox job only. Needs header x-photo-secret = S2S_PHOTO_SECRET (not a
@@ -53,7 +58,9 @@ const IF = {
   descBackup: 'fldqU1vqWwssozKe6',
   listPrice: 'fldAu0Dfslb84FFwz',
   floor: 'fldGs7JI8LYdtC1jK',
-  approved: 'fld0RhGgVNKhtiNEc',
+  ownerOk: 'fldr3Sj4O57axOKa9',
+  ownerOkAt: 'fldzqfqKjwaEDq2vH',
+  ownerOkBatch: 'fldR3Wnhi23bWjzTI',
   intake: 'fldHYpe00MGsqpS3t',
 }
 const CF = { name: 'fldDD6PuM3754sveA', items: 'fldQBFq4eIqVSOdaW' }
@@ -178,6 +185,33 @@ function itemTitle(f: Record<string, unknown>) {
   return aiStr(f[IF.titleAi]) || str(f[IF.titleBackup]).trim() || str(f[IF.name]).trim() || 'Item'
 }
 
+// ---- owner sign-off -------------------------------------------------------
+
+// The drop-off day in Cookeville, so later batches stay apart.
+const batchOf = (f: Record<string, unknown>) => {
+  const d = new Date(str(f[IF.intake]))
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(d)
+}
+
+// Ticking an item already ticked keeps the first time. Returns how many changed.
+async function saveOwnerTicks(ticks: { item: any; approved: boolean }[]) {
+  const now = new Date().toISOString()
+  const records = ticks
+    .filter((t) => (t.item.fields[IF.ownerOk] === true) !== t.approved)
+    .map(({ item, approved }) => ({
+      id: item.id,
+      fields: {
+        [IF.ownerOk]: approved,
+        [IF.ownerOkAt]: approved ? now : null,
+        [IF.ownerOkBatch]: approved ? batchOf(item.fields) : '',
+      },
+    }))
+  for (let i = 0; i < records.length; i += 10) {
+    await at(ITEMS, { method: 'PATCH', body: JSON.stringify({ records: records.slice(i, i + 10) }) })
+  }
+  return records.length
+}
+
 // ---- photo upload (PC job) ------------------------------------------------
 
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic'])
@@ -223,7 +257,7 @@ async function actionLinks(req: Request) {
   if (!LINK_SECRET || !AIRTABLE_PAT) throw new HttpError('This page is not ready yet.', 503)
   const [consignors, items, requests] = await Promise.all([
     fetchAll(CONSIGNORS, [CF.name]),
-    fetchAll(ITEMS, [IF.owner, IF.status, IF.approved]),
+    fetchAll(ITEMS, [IF.owner, IF.status, IF.ownerOk]),
     fetchAll(PRICE_REQUESTS, [RF.item], `{Status} = 'New'`),
   ])
   const waiting = new Set<string>()
@@ -235,7 +269,7 @@ async function actionLinks(req: Request) {
     for (const owner of arr(r.fields[IF.owner])) {
       const s = stats.get(owner) ?? { total: 0, approved: 0, waiting: 0 }
       s.total++
-      if (r.fields[IF.approved] === true) s.approved++
+      if (r.fields[IF.ownerOk] === true) s.approved++
       if (waiting.has(r.id)) s.waiting++
       stats.set(owner, s)
     }
@@ -275,7 +309,7 @@ async function actionGet(consignor: any) {
         low: num(f[IF.floor]),
         photo: photos[0]?.thumb || '',
         photos,
-        approved: f[IF.approved] === true,
+        approved: f[IF.ownerOk] === true,
         requestWaiting: waiting.has(r.id),
         intake: str(f[IF.intake]),
       }
@@ -291,6 +325,21 @@ const wholeDollars = (v: unknown) => {
   return n == null ? null : Math.round(n)
 }
 
+async function actionApprove(consignor: any, body: any) {
+  const ticks = arr(body?.ticks).slice(0, 100)
+  if (!ticks.length) throw new HttpError('Nothing to save.', 400)
+  const mine = new Map((await myOpenItems(consignor)).map((r) => [r.id, r]))
+  const wanted = new Map<string, { item: any; approved: boolean }>()
+  for (const t of ticks) {
+    const item = mine.get(String(t?.itemId ?? ''))
+    if (item && typeof t.approved === 'boolean') wanted.set(item.id, { item, approved: t.approved })
+  }
+  if (!wanted.size) throw new HttpError('That item is no longer on your list. Reload the page.', 409)
+  const saved = await saveOwnerTicks([...wanted.values()])
+  console.log(`[stuff2sold-prices] consignor ${consignor.id}: ticks saved ${saved}`)
+  return { ok: true, saved, itemIds: [...wanted.keys()] }
+}
+
 async function actionSubmit(consignor: any, body: any) {
   const answers = arr(body?.answers).slice(0, 100)
   if (!answers.length) throw new HttpError('Nothing to send yet.', 400)
@@ -300,7 +349,8 @@ async function actionSubmit(consignor: any, body: any) {
   const waiting = new Set<string>()
   for (const r of open) for (const id of arr(r.fields[RF.item])) waiting.add(id)
 
-  const toApprove: string[] = []
+  const ticks: { item: any; approved: boolean }[] = []
+  let approved = 0
   const toRequest: Record<string, unknown>[] = []
   let skipped = 0
 
@@ -322,6 +372,8 @@ async function actionSubmit(consignor: any, body: any) {
         throw new HttpError('Prices must be whole dollars between 0 and 100,000.', 400)
       }
       if (waiting.has(itemId)) { skipped++; continue }
+      // A different price means the listed one is no longer signed off.
+      if (ask != null || low != null) ticks.push({ item, approved: false })
       const curAsk = num(item.fields[IF.listPrice])
       const curLow = num(item.fields[IF.floor])
       const newAsk = ask ?? curAsk
@@ -345,21 +397,16 @@ async function actionSubmit(consignor: any, body: any) {
         },
       })
     } else if (a?.approve === true) {
-      if (item.fields[IF.approved] !== true) toApprove.push(itemId)
+      if (item.fields[IF.ownerOk] !== true) { ticks.push({ item, approved: true }); approved++ }
     }
   }
 
-  for (let i = 0; i < toApprove.length; i += 10) {
-    await at(ITEMS, {
-      method: 'PATCH',
-      body: JSON.stringify({ records: toApprove.slice(i, i + 10).map((id) => ({ id, fields: { [IF.approved]: true } })) }),
-    })
-  }
   for (let i = 0; i < toRequest.length; i += 10) {
     await at(PRICE_REQUESTS, { method: 'POST', body: JSON.stringify({ typecast: true, records: toRequest.slice(i, i + 10) }) })
   }
-  console.log(`[stuff2sold-prices] consignor ${consignor.id}: approved ${toApprove.length}, requests ${toRequest.length}, skipped ${skipped}`)
-  return { ok: true, approved: toApprove.length, changes: toRequest.length, skipped }
+  await saveOwnerTicks(ticks)
+  console.log(`[stuff2sold-prices] consignor ${consignor.id}: approved ${approved}, requests ${toRequest.length}, skipped ${skipped}`)
+  return { ok: true, approved, changes: toRequest.length, skipped }
 }
 
 Deno.serve(async (req) => {
@@ -371,6 +418,7 @@ Deno.serve(async (req) => {
     if (body?.action === 'links') return json(await actionLinks(req))
     const consignor = await loadConsignor(await consignorIdFromLink(body?.link))
     if (body?.action === 'get') return json(await actionGet(consignor))
+    if (body?.action === 'approve') return json(await actionApprove(consignor, body))
     if (body?.action === 'submit') return json(await actionSubmit(consignor, body))
     return json({ error: 'Unknown action' }, 400)
   } catch (err) {
