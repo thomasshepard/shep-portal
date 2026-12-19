@@ -29,6 +29,7 @@ export const ITEM = {
   ASKING:        'fldafVvO32OJoaYAi',
   LIST_PRICE:    'fldAu0Dfslb84FFwz', // formula: Asking price, else AI price
   APPROVED:      'fld0RhGgVNKhtiNEc',
+  OWNER_OK:      'fldr3Sj4O57axOKa9', // the owner's sign-off from their price page
   FLOOR:         'fldGs7JI8LYdtC1jK',
   LISTED_DATE:   'fldfxA1GKdsj3Jnuj',
   LISTING_ENDS:  'fldQrfu734hbPZXMI',

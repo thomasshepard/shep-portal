@@ -112,10 +112,14 @@ export default function Stuff2SoldPrices() {
   const [ticks, setTicks] = useState({})
   const [saving, setSaving] = useState({})
   const [tickErr, setTickErr] = useState('')
+  const [showAll, setShowAll] = useState(false)
+  // Approved items are tucked away as of loading or switching views, so a fresh
+  // tick stays on screen and can be undone.
+  const [tucked, setTucked] = useState(new Set())
 
   useEffect(() => {
     document.title = 'Your Stuff2Sold prices'
-    call({ action: 'get', link }).then(setData).catch((e) => setErr(e.message))
+    call({ action: 'get', link }).then((d) => { setTucked(new Set(d.items.filter((it) => it.approved).map((it) => it.id))); setData(d) }).catch((e) => setErr(e.message))
   }, [link])
 
   const get = (id) => ans[id] ?? { edit: false, ask: '', low: '', note: '' }
@@ -151,6 +155,15 @@ export default function Stuff2SoldPrices() {
     const a = get(it.id)
     return a.ask.trim() || a.low.trim() || a.note.trim() || (a.title != null && a.title.trim() !== it.title) || (a.description != null && a.description.trim() !== it.description)
   })
+
+  const left = items.filter((it) => !ticked(it) && !it.requestWaiting).length
+  const waitingCount = items.filter((it) => it.requestWaiting).length
+  const approvedCount = items.filter((it) => ticked(it)).length
+  const hiddenNow = !showAll && items.some((it) => tucked.has(it.id))
+  function toggleShowAll() {
+    setTucked(new Set(items.filter((it) => ticked(it)).map((it) => it.id)))
+    setShowAll((v) => !v)
+  }
 
   async function send() {
     setSending(true); setErr('')
@@ -216,8 +229,21 @@ export default function Stuff2SoldPrices() {
             </ol>
             <button type="button" disabled={Object.values(saving).some(Boolean)} onClick={() => tick(items.filter((it) => !ticked(it) && !it.requestWaiting).map((it) => it.id), true)} className="mt-3 min-h-[44px] px-4 rounded-xl border-2 border-slate-900 font-semibold">Tick all as good</button>
 
+            {items.length > 0 && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <p className="font-extrabold text-lg" aria-live="polite">
+                  {left ? `${left} left to review` : 'Nothing left to review'}
+                  {waitingCount > 0 && <span className="font-normal text-sm text-slate-500"> · {waitingCount} waiting on Thomas</span>}
+                </p>
+                {(showAll || approvedCount > 0) && (
+                  <button type="button" onClick={toggleShowAll} aria-pressed={showAll} className="min-h-[44px] px-4 rounded-xl border-2 border-slate-200 font-semibold">
+                    {showAll ? 'Hide approved' : `Show all ${items.length}`}
+                  </button>
+                )}
+              </div>
+            )}
             <ul className="mt-2">
-              {items.map((it, i) => <Item key={it.id} it={it} i={i} a={get(it.id)} set={set} ticked={ticked(it)} saving={!!saving[it.id]} tick={tick} />)}
+              {items.map((it, i) => (hiddenNow && tucked.has(it.id)) ? null : <Item key={it.id} it={it} i={i} a={get(it.id)} set={set} ticked={ticked(it)} saving={!!saving[it.id]} tick={tick} />)}
             </ul>
             {items.length === 0 && <p className="py-8 text-slate-600">You have no items waiting on prices right now.</p>}
 
