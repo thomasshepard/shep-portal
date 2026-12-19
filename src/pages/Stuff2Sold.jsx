@@ -8,6 +8,12 @@ import {
   fetchOperatorData, updateConsignorPayout, acceptPriceRequest, declinePriceRequest,
 } from '../lib/stuff2sold'
 
+const SIGNOFF = [
+  { key: 'attention', label: 'Needs attention' },
+  { key: 'approved',  label: 'Approved' },
+  { key: 'all',       label: 'All' },
+]
+
 const TABS = [
   { key: 'items',      label: 'Items' },
   { key: 'consignors', label: 'Consignors' },
@@ -65,6 +71,7 @@ function ItemCard({ item, ownerName }) {
                   {left < 0 ? `Ended ${-left}d ago` : `${left}d left`}
                 </span>
               )}
+              {f[ITEM.OWNER_OK] && <span className="text-green-700">Owner approved</span>}
               {status === 'Intake' && !f[ITEM.APPROVED] && <span className="text-slate-500">Price not approved</span>}
             </>
           )}
@@ -242,6 +249,7 @@ export default function Stuff2Sold() {
   const [itemsView, setItemsView] = useState('active')
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
+  const [signoff, setSignoff] = useState('attention')
   const [busyId, setBusyId] = useState('')
 
   const load = useCallback(async () => {
@@ -323,6 +331,14 @@ export default function Stuff2Sold() {
     }),
     [data.requests],
   )
+
+  // An open price request needs a decision even if the owner had approved the item.
+  const bySignoff = useMemo(() => {
+    const asked = new Set(openRequests.flatMap(r => arr(r.fields[REQUEST.ITEM])))
+    const approved = active.filter(i => i.fields[ITEM.OWNER_OK] && !asked.has(i.id))
+    return { all: active, approved, attention: active.filter(i => !approved.includes(i)) }
+  }, [active, openRequests])
+  const shown = bySignoff[signoff]
 
   const requestHistory = useMemo(
     () => data.requests
@@ -448,8 +464,22 @@ export default function Stuff2Sold() {
 
               {itemsView === 'active' ? (
                 <div className="space-y-2">
-                  {active.length === 0 && <p className="text-slate-500 text-sm">No items in hand right now.</p>}
-                  {active.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
+                  <div className="flex flex-wrap gap-1.5">
+                    {SIGNOFF.map(s => (
+                      <button
+                        key={s.key} type="button" onClick={() => setSignoff(s.key)} aria-pressed={signoff === s.key}
+                        className={`px-3 py-1.5 rounded-full text-sm font-medium border ${signoff === s.key ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-600'}`}
+                      >
+                        {s.label} <span className="opacity-70">{bySignoff[s.key].length}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {shown.length === 0 && (
+                    <p className="text-slate-500 text-sm">
+                      {active.length === 0 ? 'No items in hand right now.' : signoff === 'approved' ? 'Nothing approved yet.' : 'Nothing needs attention.'}
+                    </p>
+                  )}
+                  {shown.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
                 </div>
               ) : (
                 <div className="space-y-3">
