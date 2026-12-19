@@ -26,6 +26,9 @@
 //              consignor link). Adds the file to that item's Photos (append only) and
 //              returns the consignor's name. Leaves the item alone if the tag matches
 //              zero or several items, or the item has anything but one owner.
+//   photoList -> the same PC job, same x-photo-secret header: for each item with
+//              "Photo files" filled in, its tag, that text and the names of the
+//              photos it already has. Read only.
 //   links   -> admin only. Needs a logged-in Shep Portal admin's Supabase JWT (checked
 //              here with requireAdmin, since the function runs with --no-verify-jwt).
 //              Returns each consignor with open items: name, signed link token,
@@ -62,6 +65,7 @@ const IF = {
   ownerOkAt: 'fldzqfqKjwaEDq2vH',
   ownerOkBatch: 'fldR3Wnhi23bWjzTI',
   intake: 'fldHYpe00MGsqpS3t',
+  photoFiles: 'fldvFfKEABkgdxw3F',
 }
 const CF = { name: 'fldDD6PuM3754sveA', items: 'fldQBFq4eIqVSOdaW' }
 const RF = {
@@ -170,7 +174,7 @@ async function loadConsignor(id: string) {
 }
 
 async function myOpenItems(consignor: any) {
-  const items = await fetchByIds(ITEMS, arr(consignor.fields[CF.items]).map(String), Object.values(IF))
+  const items = await fetchByIds(ITEMS, arr(consignor.fields[CF.items]).map(String), Object.values(IF).filter((id) => id !== IF.photoFiles))
   return items.filter((r) => arr(r.fields[IF.owner]).includes(consignor.id) && OPEN_STATUSES.has(str(r.fields[IF.status]) || 'Intake'))
 }
 
@@ -216,9 +220,25 @@ async function saveOwnerTicks(ticks: { item: any; approved: boolean }[]) {
 
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic'])
 
-async function actionPhoto(req: Request, body: any) {
+function requirePhotoSecret(req: Request) {
   if (!PHOTO_SECRET || !AIRTABLE_PAT) throw new HttpError('Photo upload is not set up.', 503)
   if (!sameText(String(req.headers.get('x-photo-secret') ?? ''), PHOTO_SECRET)) throw new HttpError('Not allowed.', 403)
+}
+
+async function actionPhotoList(req: Request) {
+  requirePhotoSecret(req)
+  const rows = await fetchAll(ITEMS, [IF.tag, IF.photos, IF.photoFiles], `{Photo files} != ''`)
+  return {
+    items: rows.map((r) => ({
+      tag: num(r.fields[IF.tag]),
+      files: str(r.fields[IF.photoFiles]),
+      photos: arr(r.fields[IF.photos]).map((a: any) => String(a?.filename ?? '')),
+    })),
+  }
+}
+
+async function actionPhoto(req: Request, body: any) {
+  requirePhotoSecret(req)
   const tag = Number(body?.tag)
   const filename = String(body?.filename ?? '').replace(/[\\/]/g, '').slice(0, 120)
   const contentType = String(body?.contentType ?? '')
@@ -415,6 +435,7 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json().catch(() => ({}))
     if (body?.action === 'photo') return json(await actionPhoto(req, body))
+    if (body?.action === 'photoList') return json(await actionPhotoList(req))
     if (body?.action === 'links') return json(await actionLinks(req))
     const consignor = await loadConsignor(await consignorIdFromLink(body?.link))
     if (body?.action === 'get') return json(await actionGet(consignor))
