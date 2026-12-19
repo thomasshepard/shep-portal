@@ -20,14 +20,14 @@ async function call(body) {
   return data
 }
 
-function Item({ it, i, a, set }) {
+function Item({ it, i, a, set, ticked, saving, tick }) {
   const open = a.edit
   // `photo` alone is what the older function returns.
   const photos = it.photos ?? (it.photo ? [{ thumb: it.photo, full: it.photo }] : [])
   const [viewing, setViewing] = useState(null)
   const [more, setMore] = useState(false)
   return (
-    <li className={`grid grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[120px_minmax(0,1fr)] gap-3.5 py-5 border-t border-slate-200 ${a.approve ? 'bg-emerald-50/40' : ''}`}>
+    <li className={`grid grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[120px_minmax(0,1fr)] gap-3.5 py-5 border-t border-slate-200 ${ticked ? 'bg-emerald-50/40' : ''}`}>
       {photos.length ? (
         <button type="button" onClick={() => setViewing(0)} aria-label={`Open photos of ${it.title}`} className="self-start">
           <img src={photos[0].thumb} alt={it.title} loading="lazy" className="w-24 h-32 sm:w-[120px] sm:h-[150px] object-cover rounded-xl bg-slate-100" />
@@ -66,14 +66,13 @@ function Item({ it, i, a, set }) {
 
         {it.requestWaiting ? (
           <p className="mt-3 text-sm font-semibold text-amber-700">Thomas already has your change for this one.</p>
-        ) : it.approved ? (
-          <p className="mt-3 text-sm font-semibold text-emerald-700">You already said this price is good.</p>
         ) : (
           <>
-            <label className={`mt-3 flex items-center gap-2.5 min-h-[44px] px-3 py-1.5 w-fit rounded-xl border-2 font-semibold cursor-pointer ${a.approve ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-800'}`}>
-              <input type="checkbox" className="w-6 h-6 accent-emerald-600" checked={a.approve} onChange={(e) => set(it.id, { approve: e.target.checked })} />
+            <label className={`mt-3 flex items-center gap-2.5 min-h-[44px] px-3 py-1.5 w-fit rounded-xl border-2 font-semibold cursor-pointer ${ticked ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-800'}`}>
+              <input type="checkbox" className="w-6 h-6 accent-emerald-600" checked={ticked} disabled={saving} onChange={(e) => tick([it.id], e.target.checked)} />
               Prices look good
             </label>
+            <p className="text-xs text-slate-500 min-h-[16px]" aria-live="polite">{saving ? 'Saving...' : ticked ? 'Saved' : ''}</p>
             <button type="button" onClick={() => set(it.id, { edit: !open })} className="mt-1 min-h-[44px] font-semibold text-slate-800 underline underline-offset-2">
               {open ? 'Hide' : 'Change price, title or description'}
             </button>
@@ -110,14 +109,36 @@ export default function Stuff2SoldPrices() {
   const [ans, setAns] = useState({})
   const [sending, setSending] = useState(false)
   const [done, setDone] = useState(null)
+  const [ticks, setTicks] = useState({})
+  const [saving, setSaving] = useState({})
+  const [tickErr, setTickErr] = useState('')
 
   useEffect(() => {
     document.title = 'Your Stuff2Sold prices'
     call({ action: 'get', link }).then(setData).catch((e) => setErr(e.message))
   }, [link])
 
-  const get = (id) => ans[id] ?? { approve: false, edit: false, ask: '', low: '', note: '' }
+  const get = (id) => ans[id] ?? { edit: false, ask: '', low: '', note: '' }
   const set = (id, patch) => setAns((p) => ({ ...p, [id]: { ...get(id), ...patch } }))
+  const ticked = (it) => ticks[it.id] ?? it.approved
+
+  // A tick is saved as soon as it is tapped; it is put back if saving fails.
+  async function tick(ids, approved) {
+    if (!ids.length) return
+    const mark = (v) => Object.fromEntries(ids.map((id) => [id, v]))
+    const before = Object.fromEntries(items.filter((it) => ids.includes(it.id)).map((it) => [it.id, ticked(it)]))
+    setTickErr('')
+    setTicks((p) => ({ ...p, ...mark(approved) }))
+    setSaving((p) => ({ ...p, ...mark(true) }))
+    try {
+      await call({ action: 'approve', link, ticks: ids.map((itemId) => ({ itemId, approved })) })
+    } catch (e) {
+      setTicks((p) => ({ ...p, ...before }))
+      setTickErr(`Your tick was not saved. ${e.message}`)
+    } finally {
+      setSaving((p) => ({ ...p, ...mark(false) }))
+    }
+  }
 
   const items = useMemo(() => data?.items ?? [], [data])
   const totals = useMemo(() => {
@@ -128,7 +149,7 @@ export default function Stuff2SoldPrices() {
 
   const changed = items.filter((it) => {
     const a = get(it.id)
-    return a.approve || a.ask.trim() || a.low.trim() || a.note.trim() || (a.title != null && a.title.trim() !== it.title) || (a.description != null && a.description.trim() !== it.description)
+    return a.ask.trim() || a.low.trim() || a.note.trim() || (a.title != null && a.title.trim() !== it.title) || (a.description != null && a.description.trim() !== it.description)
   })
 
   async function send() {
@@ -136,7 +157,7 @@ export default function Stuff2SoldPrices() {
     try {
       const answers = changed.map((it) => {
         const a = get(it.id)
-        return { itemId: it.id, approve: a.approve, title: a.title != null && a.title.trim() !== it.title ? a.title.trim() : undefined, description: a.description != null && a.description.trim() !== it.description ? a.description.trim() : undefined, ask: a.ask.trim() || undefined, low: a.low.trim() || undefined, note: a.note.trim() || undefined }
+        return { itemId: it.id, title: a.title != null && a.title.trim() !== it.title ? a.title.trim() : undefined, description: a.description != null && a.description.trim() !== it.description ? a.description.trim() : undefined, ask: a.ask.trim() || undefined, low: a.low.trim() || undefined, note: a.note.trim() || undefined }
       })
       setDone(await call({ action: 'submit', link, answers }))
     } catch (e) {
@@ -156,7 +177,7 @@ export default function Stuff2SoldPrices() {
           </h1>
           {data && (
             <p className="max-w-[60ch]">
-              Hi {data.name}! The first price is what I will list it for. The lowest is the least I will take without checking with you. Tick the ones that look good, change any you want, then send your answers at the bottom.
+              Hi {data.name}! The first price is what I will list it for. The lowest is the least I will take without checking with you. Tick the ones that look good. To change any, type what you would like and send it at the bottom.
             </p>
           )}
         </div>
@@ -168,7 +189,7 @@ export default function Stuff2SoldPrices() {
 
         {data && done && (
           <div className="my-10 p-5 rounded-2xl bg-emerald-50 border border-emerald-200">
-            <h2 className="text-2xl font-extrabold text-emerald-800 mb-2">Thank you! I got your answers.</h2>
+            <h2 className="text-2xl font-extrabold text-emerald-800 mb-2">Thank you! I got your changes.</h2>
             <p className="text-slate-700">
               {done.approved > 0 && `${done.approved} price${done.approved === 1 ? '' : 's'} approved. `}
               {done.changes > 0 && `${done.changes} change${done.changes === 1 ? '' : 's'} sent to Thomas to look at. `}
@@ -177,6 +198,8 @@ export default function Stuff2SoldPrices() {
             </p>
           </div>
         )}
+
+        {tickErr && <p className="fixed bottom-3 inset-x-3 z-40 mx-auto max-w-md rounded-xl bg-red-700 text-white font-semibold p-3 text-center" role="alert">{tickErr}</p>}
 
         {data && !done && (
           <>
@@ -187,25 +210,25 @@ export default function Stuff2SoldPrices() {
             </div>
 
             <ol className="list-decimal pl-5 pt-4 space-y-1">
-              <li>Tick <b>Prices look good</b> on each item you are happy with.</li>
+              <li>Tick <b>Prices look good</b> on each item you are happy with. Each tick saves by itself.</li>
               <li>To change one, tap <b>Change price, title or description</b> and type what you would like.</li>
-              <li>Tap <b>Send my answers</b> at the bottom.</li>
+              <li>If you changed anything, tap <b>Send my changes</b> at the bottom.</li>
             </ol>
-            <button type="button" onClick={() => items.forEach((it) => !it.approved && !it.requestWaiting && set(it.id, { approve: true }))} className="mt-3 min-h-[44px] px-4 rounded-xl border-2 border-slate-900 font-semibold">Tick all as good</button>
+            <button type="button" disabled={Object.values(saving).some(Boolean)} onClick={() => tick(items.filter((it) => !ticked(it) && !it.requestWaiting).map((it) => it.id), true)} className="mt-3 min-h-[44px] px-4 rounded-xl border-2 border-slate-900 font-semibold">Tick all as good</button>
 
             <ul className="mt-2">
-              {items.map((it, i) => <Item key={it.id} it={it} i={i} a={get(it.id)} set={set} />)}
+              {items.map((it, i) => <Item key={it.id} it={it} i={i} a={get(it.id)} set={set} ticked={ticked(it)} saving={!!saving[it.id]} tick={tick} />)}
             </ul>
             {items.length === 0 && <p className="py-8 text-slate-600">You have no items waiting on prices right now.</p>}
 
             <section className="my-6 mb-10 p-5 bg-slate-100 rounded-2xl border-t-[6px] border-[#e4002b]">
-              <h2 className="text-2xl font-extrabold mb-2">Send me your answers</h2>
-              <p className="text-slate-700">{changed.length ? `You are sending answers on ${changed.length} item${changed.length === 1 ? '' : 's'}.` : 'Tick or change at least one item first.'}</p>
+              <h2 className="text-2xl font-extrabold mb-2">Send me your changes</h2>
+              <p className="text-slate-700">{changed.length ? `You are sending changes on ${changed.length} item${changed.length === 1 ? '' : 's'}.` : 'Nothing to send. Your ticks are already saved.'}</p>
               {err && <p className="mt-2 font-semibold text-red-700" role="alert">{err}</p>}
               <button type="button" disabled={!changed.length || sending} onClick={send} className="mt-3 min-h-[48px] px-6 rounded-xl bg-[#e4002b] text-white font-semibold text-base disabled:opacity-40">
-                {sending ? 'Sending...' : 'Send my answers'}
+                {sending ? 'Sending...' : 'Send my changes'}
               </button>
-              <p className="mt-3 text-sm text-slate-500">Nothing is saved until you tap this button.</p>
+              <p className="mt-3 text-sm text-slate-500">Changes are not saved until you tap this button.</p>
             </section>
           </>
         )}
