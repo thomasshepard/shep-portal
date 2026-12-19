@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronUp, Wrench } from 'lucide-react'
 import { fetchAllRecords, updateRecord, fmtCurrency, fmtDate, PM_BASE_ID } from '../lib/airtable'
+import { fetchRentInvoicePayments } from '../lib/rentPayments'
 import { useAuth } from '../hooks/useAuth'
 import { useAlerts } from '../hooks/useAlerts'
 import LoadingSpinner from '../components/LoadingSpinner'
@@ -93,12 +94,13 @@ export default function Properties() {
   useEffect(() => {
     async function load() {
       try {
-        const [propRes, unitsRes, leasesRes, tenantsRes, invRes, maintRes, loansRes, projRes, jobsRes, bidsRes, vendorsRes] = await Promise.all([
+        const [propRes, unitsRes, leasesRes, tenantsRes, invRes, rentPayRes, maintRes, loansRes, projRes, jobsRes, bidsRes, vendorsRes] = await Promise.all([
           fetchAllRecords('Property', {}, PM_BASE_ID),
           fetchAllRecords('Rental Units', {}, PM_BASE_ID),
           fetchAllRecords('Lease Agreements', {}, PM_BASE_ID),
           fetchAllRecords('Tenants', {}, PM_BASE_ID),
           fetchAllRecords('Invoices Payments', {}, PM_BASE_ID),
+          fetchRentInvoicePayments(),
           fetchAllRecords('Maintenance Requests', {}, PM_BASE_ID),
           fetchAllRecords('Current Loans', {}, PM_BASE_ID),
           fetchAllRecords('Project', {}, PM_BASE_ID),
@@ -111,7 +113,7 @@ export default function Properties() {
         setRentalUnits(unitsRes.data || [])
         setLeases(leasesRes.data || [])
         setTenants(tenantsRes.data || [])
-        setInvoicePayments(invRes.data || [])
+        setInvoicePayments([...(invRes.data || []), ...rentPayRes])
         setMaintenance(maintRes.data || [])
         setLoans(loansRes.data || [])
         setProjects(projRes.data || [])
@@ -158,7 +160,7 @@ export default function Properties() {
     const due = p.fields?.['Due Date'] ? new Date(p.fields['Due Date']) : null
     if (!due) return false
     const d = new Date(due); d.setHours(0, 0, 0, 0)
-    return s !== 'Paid' && d < today
+    return !['Paid', 'Voided', 'Payment on process'].includes(s) && d < today
   })
 
   // Admin portfolio summary
@@ -178,7 +180,7 @@ export default function Properties() {
     const s = p.fields?.Status || ''
     const due = p.fields?.['Due Date'] ? new Date(p.fields['Due Date']) : null
     if (!due) return false
-    return s === 'Pending' && due.getMonth() === thisMonth && due.getFullYear() === thisYear
+    return ['Pending', 'Open'].includes(s) && due.getMonth() === thisMonth && due.getFullYear() === thisYear
   })
 
   // Per-property indexes
@@ -344,7 +346,7 @@ export default function Properties() {
                   const due = p.fields?.['Due Date'] ? new Date(p.fields['Due Date']) : null
                   if (!due) return false
                   const d = new Date(due); d.setHours(0, 0, 0, 0)
-                  return s !== 'Paid' && d < today
+                  return !['Paid', 'Voided', 'Payment on process'].includes(s) && d < today
                 })
                 const alertCount = (leaseExpiring ? 1 : 0) + propLate.length + (openMaintCount > 0 ? 1 : 0)
 
@@ -356,7 +358,7 @@ export default function Properties() {
                   const s = p.fields?.Status || ''
                   const due = p.fields?.['Due Date'] ? new Date(p.fields['Due Date']) : null
                   if (!due) return false
-                  return s === 'Pending' && due.getMonth() === thisMonth && due.getFullYear() === thisYear
+                  return ['Pending', 'Open'].includes(s) && due.getMonth() === thisMonth && due.getFullYear() === thisYear
                 }).length
 
                 const cashFlow = (pf['Estimated Revenue'] || 0) - (pf['Monthly PI (from Current Loans)'] || 0)
@@ -495,7 +497,7 @@ export default function Properties() {
                     const unpaid = propPayments.filter(p => {
                       const s = p.fields?.Status || ''
                       const due = p.fields?.['Due Date'] || ''
-                      if (!due || s === 'Paid') return false
+                      if (!due || ['Paid', 'Voided', 'Payment on process'].includes(s)) return false
                       return new Date(due + 'T00:00:00') < today
                     })
                     if (!unpaid.length) return null
