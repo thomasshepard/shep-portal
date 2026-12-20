@@ -19,10 +19,10 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { monthlySeries } from './fred.mjs'
 
 const FILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'market-explorer.json')
 const CHECK_ONLY = process.argv.includes('--check')
-const FRED = id => `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`
 
 // ── Config ───────────────────────────────────────────────────────────────────
 // key in monthly rows → FRED series id. Weekly and daily series are averaged to months.
@@ -89,29 +89,6 @@ const shiftMonth = (ym, delta) => {
   return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`
 }
 
-/** Fetch a FRED CSV and return Map<'YYYY-MM', average>; null if the series does not exist. */
-async function monthlySeries(id, startYm) {
-  const res = await fetch(`${FRED(id)}&cosd=${startYm}-01`)
-  if (!res.ok) return null
-  const text = await res.text()
-  const lines = text.trim().split(/\r?\n/)
-  if (!lines[0] || !/^observation_date,/i.test(lines[0])) return null // FRED returns an HTML page for unknown ids
-  const sums = new Map()
-  for (const line of lines.slice(1)) {
-    const [date, raw] = line.split(',')
-    const v = Number(raw)
-    if (!date || raw === '' || raw === '.' || !Number.isFinite(v)) continue
-    const ym = date.slice(0, 7)
-    const s = sums.get(ym) || { sum: 0, n: 0 }
-    s.sum += v
-    s.n += 1
-    sums.set(ym, s)
-  }
-  const out = new Map()
-  for (const [ym, s] of sums) out.set(ym, s.sum / s.n)
-  return out.size ? out : null
-}
-
 async function pool(items, size, fn) {
   const out = new Array(items.length)
   let i = 0
@@ -123,6 +100,7 @@ async function pool(items, size, fn) {
 
 // ── Main ─────────────────────────────────────────────────────────────────────
 const data = JSON.parse(readFileSync(FILE, 'utf8'))
+const before = JSON.stringify({ ...data, generated: null })
 const missing = []
 
 // National monthly (+ the extra series the annual measures and fed_funds_change_12m need)
@@ -200,14 +178,17 @@ upsert(data.measures, ANNUAL_META)
 upsert(data.monthly_measures, MONTHLY_META)
 if (!data.sources.includes('Freddie Mac')) data.sources = `${data.sources}; ${SOURCE_NOTE}`
 for (const n of NOTES) if (!data.notes.includes(n)) data.notes.push(n)
-data.generated = new Date().toISOString().slice(0, 10)
+const changed = JSON.stringify({ ...data, generated: null }) !== before
+if (changed) data.generated = new Date().toISOString().slice(0, 10)
 
 // Report
 console.log(`monthly: ${data.monthly.length} rows, ${data.monthly[0].month} to ${data.monthly.at(-1).month}`)
 console.log(`local:   ${data.local.length} rows, ${LOCAL_AREAS.length} areas, ${localMonths[0]} to ${localMonths.at(-1)}`)
 console.log(missing.length ? `Series FRED does not publish (left blank):\n  ${missing.join('\n  ')}` : 'All series found.')
 if (CHECK_ONLY) {
-  console.log('--check: nothing written.')
+  console.log(`--check: ${changed ? 'changes detected, ' : 'no changes, '}nothing written.`)
+} else if (!changed) {
+  console.log('No data changes; nothing written.')
 } else {
   writeFileSync(FILE, JSON.stringify(data))
   console.log(`Wrote ${FILE}`)

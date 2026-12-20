@@ -1,0 +1,60 @@
+# Requires repository setting:
+# Settings -> Actions -> General -> Workflow permissions ->
+# "Allow GitHub Actions to create and approve pull requests" must be enabled.
+name: Refresh market data
+
+on:
+  schedule:
+    - cron: '17 14 12 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: market-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Pull market data
+        run: |
+          node scripts/pull-market-data.mjs
+          node scripts/pull-market-pulse.mjs
+
+      - name: Commit and open PR if changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- src/data; then
+            echo "No changes in src/data."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B data/market-refresh
+          git add src/data
+          git commit -m "chore(market): monthly market data refresh"
+          git push --force origin data/market-refresh
+
+          open_pr=$(gh pr list --head data/market-refresh --base main --state open --json number --jq 'length')
+          if [ "$open_pr" -eq 0 ]; then
+            gh pr create \
+              --base main \
+              --head data/market-refresh \
+              --title "chore(market): monthly market data refresh" \
+              --body "Automated monthly refresh of market data in \`src/data\` from FRED."
+          else
+            echo "Open PR already exists for data/market-refresh; branch updated."
+          fi
