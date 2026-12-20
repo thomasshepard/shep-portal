@@ -1,0 +1,22 @@
+name: tmp market pulse run
+on:
+  push:
+    branches: [feat/market-pulse-refresh]
+    paths: ['.github/workflows/tmp-market-run.yml']
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/pull-market-pulse.mjs
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/market.json
+          git commit -m "chore(market): refresh market pulse data"
+          git push origin HEAD:feat/market-pulse-refresh
