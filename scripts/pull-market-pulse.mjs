@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Refresh src/data/market.json from FRED (no API key needed, public CSV endpoint).
+ * Refresh src/data/market.json from FRED (official API; needs FRED_API_KEY).
  *
  *   node scripts/pull-market-pulse.mjs            # fetch everything, rewrite the JSON
  *   node scripts/pull-market-pulse.mjs --check    # fetch + report only, write nothing
