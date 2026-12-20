@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import LoadingSpinner from './LoadingSpinner'
+import RentNudgesPanel from './RentNudgesPanel'
 import { previewRentInvoices, sendRentInvoices, fetchOpenLeaseInvoices, LEASE_INVOICE_FIELDS } from '../lib/rentInvoices'
 import { fmtCurrency, fmtDate } from '../lib/airtable'
 
@@ -150,6 +151,8 @@ export default function RentInvoicesPanel() {
 
   return (
     <div className="space-y-6">
+      <RentNudgesPanel />
+
       <ReadinessTable leases={preview?.readiness} />
 
       {/* Section 1: Due to go out */}
