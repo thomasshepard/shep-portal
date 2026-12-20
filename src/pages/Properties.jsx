@@ -12,6 +12,7 @@ import MaintenanceForm from '../components/MaintenanceForm'
 import ProjectsPanel from '../components/ProjectsPanel'
 import TenantIssuesQueue from '../components/TenantIssuesQueue'
 import RentInvoicesPanel from '../components/RentInvoicesPanel'
+import WalkthroughsPanel from '../components/WalkthroughsPanel'
 import toast from 'react-hot-toast'
 
 const STATUS_COLORS = {
@@ -247,6 +248,8 @@ export default function Properties() {
           </button>
         ))}
       </div>
+
+      {isAdmin && view === 'overview' && <WalkthroughsPanel propertyId="unmatched" properties={properties} />}
 
       {view === 'rent' && isAdmin ? <RentInvoicesPanel /> : view === 'issues' && (isAdmin || isVA) ? (
         <TenantIssuesQueue properties={properties} />
