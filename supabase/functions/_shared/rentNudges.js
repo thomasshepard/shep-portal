@@ -1,5 +1,6 @@
 // Late-rent nudge drafts. Pure: no network, no sending. Thomas approves each
-// draft in the portal; nothing here (or anywhere) sends a text.
+// draft in the portal; nothing here (or anywhere) sends a message. Each draft
+// is written as an email (subject + body); the same body works as a text.
 import { addDays, fmtUsd } from './rentMath.js'
 import { lateFeeCents, lateFeeDate } from './rentLease.js'
 
@@ -32,6 +33,11 @@ export function firstName(name) {
   return String(name || '').trim().split(/\s+/)[0] || 'there'
 }
 
+export function nudgeSubject(stage, address) {
+  const where = address ? ` - ${address}` : ''
+  return stage === 'firm' ? `Late rent notice${where}` : `Rent reminder${where}`
+}
+
 export function composeNudge({ stage, name, address, amountCents, dueDate, payUrl, feeCents, feeDate, today }) {
   const hi = `Hi ${firstName(name)},`
   const link = payUrl ? ` You can pay here: ${payUrl}` : ''
@@ -50,11 +56,13 @@ export function composeNudge({ stage, name, address, amountCents, dueDate, payUr
 // existing: [{ lease_invoice_id, stage }] already drafted (any status).
 // Returns { drafts, cancelIds }: new drafts to insert, and lease invoice ids
 // whose pending drafts should be cancelled because the invoice is no longer unpaid.
-export function buildNudgeDrafts({ invoices, leases, units, tenants, properties, existing = [], pending = [], today }) {
+export function buildNudgeDrafts({ invoices, leases, units, tenants, properties, existing = [], pending = [], optOuts = [], today }) {
   const leaseMap = new Map(leases.map(r => [r.id, r]))
   const unitMap = new Map(units.map(r => [r.id, r]))
   const tenantMap = new Map(tenants.map(r => [r.id, r]))
   const propMap = new Map(properties.map(r => [r.id, r]))
+  // tenant ids with late reminders switched off (e.g. pays by check)
+  const off = new Set(optOuts)
   const have = new Set(existing.map(e => `${e.lease_invoice_id}:${e.stage}`))
 
   const unpaidIds = new Set()
@@ -64,9 +72,10 @@ export function buildNudgeDrafts({ invoices, leases, units, tenants, properties,
     const f = inv.fields
     if (f.Kind && f.Kind !== 'Rent') continue
     if (!isUnpaid(f.Status)) continue
-    unpaidIds.add(inv.id)
 
     const stage = nudgeStage(f['Due Date'], today)
+    const tenantEarly = tenantMap.get((f.Tenant || [])[0]) || tenantMap.get((leaseMap.get((f['Lease Agreements'] || [])[0])?.fields['Tenant Management'] || [])[0])
+    if (!(tenantEarly && off.has(tenantEarly.id))) unpaidIds.add(inv.id)
     if (!stage) continue
     // Late-arriving firm stage replaces a friendly one that was never drafted.
     if (have.has(`${inv.id}:${stage}`)) continue
@@ -75,6 +84,10 @@ export function buildNudgeDrafts({ invoices, leases, units, tenants, properties,
     const unit = lease ? unitMap.get((lease.fields.Property || [])[0]) : null
     const prop = unit ? propMap.get((unit.fields.Property || [])[0]) : null
     const tenant = tenantMap.get((f.Tenant || [])[0]) || tenantMap.get((lease?.fields['Tenant Management'] || [])[0])
+    // Reminders off for this tenant: no draft, and any pending one is cancelled.
+    if (tenant && off.has(tenant.id)) continue
+    unpaidIds.add(inv.id)
+
     const address = prop?.fields.Address || ''
     const amountCents = Math.round((Number(f['Amount Due']) || 0) * 100)
 
@@ -83,16 +96,21 @@ export function buildNudgeDrafts({ invoices, leases, units, tenants, properties,
     const feeDate = Number.isFinite(grace) ? lateFeeDate(f['Due Date'], grace) : null
 
     const warnings = []
-    if (!tenant?.fields['Phone number']) warnings.push('No phone number on the tenant record')
-    if (tenant && tenant.fields['OK to Text'] !== true) warnings.push('Tenant is not marked OK to text')
-    if (stage === 'firm' && !feeCents) warnings.push('No late fee found on the rental unit; the text does not name one')
+    if (!tenant?.fields.Email) warnings.push('No email on the tenant record')
+    if (stage === 'firm' && !feeCents) warnings.push('No late fee found on the rental unit; the notice does not name one')
+    // Phone only matters for the optional manual text.
+    const phone = tenant?.fields['Phone number'] || ''
+    const textOk = !!phone && tenant?.fields['OK to Text'] === true
 
     drafts.push({
       lease_invoice_id: inv.id,
       run_key: f['Run Key'] || '',
       stage,
       tenant_name: tenant?.fields.Name || '',
-      phone: tenant?.fields['Phone number'] || '',
+      tenant_id: tenant?.id || '',
+      email: tenant?.fields.Email || '',
+      subject: nudgeSubject(stage, address),
+      phone: textOk ? phone : '',
       address,
       due_date: f['Due Date'],
       amount_cents: amountCents,

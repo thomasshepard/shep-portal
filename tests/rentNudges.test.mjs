@@ -7,7 +7,7 @@ const base = (inv = {}, over = {}) => ({
   invoices: [rec('inv1', { Kind: 'Rent', Status: 'open', 'Due Date': '2027-01-19', 'Amount Due': 1685, 'Run Key': 'k', 'Stripe Hosted URL': 'https://pay.example/x', 'Lease Agreements': ['L'], Tenant: ['T'], ...inv })],
   leases: [rec('L', { Property: ['U'], 'Tenant Management': ['T'] })],
   units: [rec('U', { Property: ['P'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 10 })],
-  tenants: [rec('T', { Name: 'Dillan Bouldin', 'Phone number': '555-0100', 'OK to Text': true })],
+  tenants: [rec('T', { Name: 'Dillan Bouldin', 'Phone number': '555-0100', 'OK to Text': true, Email: 'dillan@example.com' })],
   properties: [rec('P', { Address: '195 Kingwood Dr' })],
   existing: [], pending: [], ...over
 })
@@ -63,17 +63,40 @@ test('pending drafts are cancelled once the invoice is paid or paying', () => {
   assert.deepEqual(buildNudgeDrafts({ ...base({ Status: 'open' }), pending, today: '2027-02-01' }).cancelIds, [])
 })
 
-test('warnings: missing phone, not OK to text, missing late fee on firm stage', () => {
+test('warnings: missing email and missing late fee on firm stage', () => {
   const d = base({}, {
     tenants: [rec('T', { Name: 'Dillan' })],
     units: [rec('U', { Property: ['P'] })]
   })
   const { drafts } = buildNudgeDrafts({ ...d, today: '2027-01-24' })
-  assert.equal(drafts[0].warnings.length, 3)
+  assert.equal(drafts[0].warnings.length, 2)
   assert.doesNotMatch(drafts[0].body, /late fee/i)
 })
 
 test('compose omits the link when the invoice has no hosted URL', () => {
   const b = composeNudge({ stage: 'friendly', name: 'Sam Lee', address: '1 A St', amountCents: 100000, dueDate: '2027-01-05', today: '2027-01-08' })
   assert.doesNotMatch(b, /pay here/)
+})
+
+test('drafts are emails: subject and email set, phone only when OK to text', () => {
+  const { drafts } = buildNudgeDrafts({ ...base(), today: '2027-01-22' })
+  assert.equal(drafts[0].email, 'dillan@example.com')
+  assert.equal(drafts[0].subject, 'Rent reminder - 195 Kingwood Dr')
+  assert.equal(drafts[0].phone, '555-0100')
+  assert.equal(drafts[0].tenant_id, 'T')
+  const firm = buildNudgeDrafts({ ...base(), today: '2027-01-24' }).drafts[0]
+  assert.equal(firm.subject, 'Late rent notice - 195 Kingwood Dr')
+  const noText = base({}, { tenants: [rec('T', { Name: 'Dillan', 'Phone number': '555-0100', Email: 'd@x.com' })] })
+  assert.equal(buildNudgeDrafts({ ...noText, today: '2027-01-22' }).drafts[0].phone, '')
+})
+
+test('tenant switched off: no draft, and pending drafts are cancelled', () => {
+  const r = buildNudgeDrafts({ ...base(), optOuts: ['T'], pending: [{ lease_invoice_id: 'inv1' }], today: '2027-01-24' })
+  assert.equal(r.drafts.length, 0)
+  assert.deepEqual(r.cancelIds, ['inv1'])
+})
+
+test('switch is per tenant: other tenants still get drafts', () => {
+  const r = buildNudgeDrafts({ ...base(), optOuts: ['someone-else'], today: '2027-01-24' })
+  assert.equal(r.drafts.length, 1)
 })
