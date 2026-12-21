@@ -27,6 +27,8 @@ jobs:
           node-version: '24'
 
       - name: Pull market data
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: |
           node scripts/pull-market-data.mjs
           node scripts/pull-market-pulse.mjs
