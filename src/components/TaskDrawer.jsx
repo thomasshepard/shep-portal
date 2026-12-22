@@ -13,8 +13,9 @@ import TaskDetailView from './TaskDetailView'
  *   onToast     — (msg) => void
  *   onOpenFull  — () => void  (navigates to /tasks/:id/full)
  *   currentUserId — string
+ *   assignees, onReassign — admin Assignee picker (see TaskDetailView)
  */
-export default function TaskDrawer({ task, onClose, onUpdate, onDelete, onToast, onOpenFull, currentUserId }) {
+export default function TaskDrawer({ task, onClose, onUpdate, onDelete, onToast, onOpenFull, currentUserId, assignees, onReassign }) {
   // Close on Escape
   useEffect(() => {
     function onKey(e) { if (e.key === 'Escape') onClose() }
@@ -77,6 +78,8 @@ export default function TaskDrawer({ task, onClose, onUpdate, onDelete, onToast,
           onOpenFull={onOpenFull}
           variant="drawer"
           currentUserId={currentUserId}
+          assignees={assignees}
+          onReassign={onReassign}
         />
       </div>
     </>

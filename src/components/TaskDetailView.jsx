@@ -1,7 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
-import { Star, Trash2, ExternalLink, Copy, Check, Maximize2, MoreHorizontal } from 'lucide-react'
+import { useState, useEffect, useRef, useLayoutEffect } from 'react'
+import { Star, Trash2, ExternalLink, Copy, Check, Maximize2, MoreHorizontal, X, Pencil, ChevronRight } from 'lucide-react'
 import { FIELDS } from '../lib/tasks'
 import { FIELD_CLS } from '../lib/fieldStyles'
+import { friendlyDate, localYmd, addDaysYmd, daysUntil } from '../lib/taskDates'
+import { parseChecklist, hasChecklist, toggleChecklistLine, checklistProgress, isAgentProfile } from '../lib/taskText'
 import TaskComments from './TaskComments'
 
 const safeStr = (v) => (v == null ? '' : String(v))
@@ -42,10 +44,14 @@ async function copyToClipboard(text) {
  *   variant   — 'drawer' | 'page'
  *   onOpenFull — () => void  (drawer variant only — navigates to /tasks/:id/full)
  *   currentUserId — string
+ *   assignees  — [{ id, full_name, email }] people this user may hand the task to (admins only;
+ *                omit or pass [] to hide the Assignee picker)
+ *   onReassign — (task, newUserId) => void
  */
 export default function TaskDetailView({
   task, onUpdate, onDelete, onClose, onToast,
   variant = 'drawer', onOpenFull, currentUserId,
+  assignees = [], onReassign,
 }) {
   const [localTitle,  setLocalTitle]  = useState(safeStr(task.fields[FIELDS.TITLE]))
   const [localBody,   setLocalBody]   = useState(safeStr(task.fields[FIELDS.BODY]))
@@ -57,7 +63,18 @@ export default function TaskDetailView({
   const [copied,      setCopied]      = useState(false)
   const [linkCopied,  setLinkCopied]  = useState(false)
   const [menuOpen,    setMenuOpen]    = useState(false)
-  const menuRef = useRef(null)
+  const [editingBody, setEditingBody] = useState(false)
+  const [notesOpen,   setNotesOpen]   = useState(false)
+  const menuRef  = useRef(null)
+  const titleRef = useRef(null)
+
+  // Title wraps: grow the textarea to fit (CSS caps it at about three lines)
+  useLayoutEffect(() => {
+    const el = titleRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [localTitle])
 
   // Close the ⋯ menu on an outside click
   useEffect(() => {
@@ -77,6 +94,9 @@ export default function TaskDetailView({
   const isStarred = task.fields[FIELDS.TODAY] === true
   const actionUrl = safeStr(task.fields[FIELDS.ACTION_URL])
   const modulePillCls = MODULE_PILL[module] || MODULE_PILL['Manual']
+  const showChecklist = !editingBody && hasChecklist(localBody)
+  const progress      = checklistProgress(localBody)
+  const notesVisible  = notesOpen || localNotes.trim() !== ''
 
   // Sync local state when task prop changes
   useEffect(() => {
@@ -84,6 +104,8 @@ export default function TaskDetailView({
     setLocalBody(safeStr(task.fields[FIELDS.BODY]))
     setLocalNotes(safeStr(task.fields[FIELDS.NOTES]))
     setLocalDue(safeStr(task.fields[FIELDS.DUE_DATE]))
+    setEditingBody(false)
+    setNotesOpen(false)
   }, [task.id]) // eslint-disable-line
 
   async function saveTitle() {
@@ -108,9 +130,16 @@ export default function TaskDetailView({
     setSavingNotes(false)
   }
 
+  // Ticking a checklist box rewrites that one line of Description (never Notes)
+  function handleToggleCheck(line) {
+    const next = toggleChecklistLine(localBody, line)
+    if (next === localBody) return
+    setLocalBody(next)
+    onUpdate(task.id, { [FIELDS.BODY]: next })
+  }
+
   function handleDuePreset(days) {
-    const d = new Date(); d.setDate(d.getDate() + days)
-    const val = d.toISOString().slice(0, 10)
+    const val = addDaysYmd(localYmd(), days)
     setLocalDue(val)
     onUpdate(task.id, { [FIELDS.DUE_DATE]: val })
   }
@@ -158,20 +187,9 @@ export default function TaskDetailView({
 
   return (
     <div className="flex flex-col h-full">
-      {/* ── Header ────────────────────────────────────────────────────────── */}
-      <div className="flex items-start gap-2 px-5 pt-5 pb-3 border-b border-slate-100">
-        <div className="flex-1 min-w-0">
-          <input
-            value={localTitle}
-            onChange={e => setLocalTitle(e.target.value)}
-            onBlur={saveTitle}
-            onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-            className={`w-full text-lg font-bold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none transition-colors ${isDone ? 'line-through text-slate-400' : ''}`}
-            aria-label="Task title"
-          />
-          {savingTitle && <p className="text-[10px] text-slate-400 mt-0.5">Saving…</p>}
-        </div>
-        <div className="flex items-center gap-1 flex-shrink-0">
+      {/* ── Header: quiet icon strip, then the title (wraps to about three lines) ── */}
+      <div className="px-5 pt-3 pb-3 border-b border-slate-100">
+        <div className="flex items-center justify-end gap-0.5 -mr-1.5 mb-1 text-slate-300">
           {/* Copy content */}
           <button
             onClick={handleCopyContent}
@@ -245,9 +263,20 @@ export default function TaskDetailView({
             style={{ minWidth: 32, minHeight: 32, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             aria-label="Close"
           >
-            ×
+            <X size={16} />
           </button>
         </div>
+        <textarea
+          ref={titleRef}
+          rows={1}
+          value={localTitle}
+          onChange={e => setLocalTitle(e.target.value.replace(/\n/g, ' '))}
+          onBlur={saveTitle}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur() } }}
+          className={`block w-full resize-none overflow-y-auto max-h-[5.25rem] text-lg leading-7 font-bold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none transition-colors ${isDone ? 'line-through text-slate-400' : ''}`}
+          aria-label="Task title"
+        />
+        {savingTitle && <p className="text-[10px] text-slate-400 mt-0.5">Saving…</p>}
       </div>
 
       {/* ── Scrollable body ────────────────────────────────────────────────── */}
@@ -267,6 +296,28 @@ export default function TaskDetailView({
             </a>
           )}
         </div>
+
+        {/* Assignee (admins only) */}
+        {assignees.length > 0 && onReassign && (
+          <div>
+            <label htmlFor={`assignee-${task.id}`} className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5 block">Assignee</label>
+            <select
+              id={`assignee-${task.id}`}
+              value={safeStr(task.fields[FIELDS.USER_ID])}
+              onChange={e => onReassign(task, e.target.value)}
+              className={`w-full text-sm px-2 py-1.5 ${FIELD_CLS}`}
+            >
+              {!assignees.some(a => a.id === safeStr(task.fields[FIELDS.USER_ID])) && (
+                <option value={safeStr(task.fields[FIELDS.USER_ID])}>Unknown user</option>
+              )}
+              {assignees.map(a => (
+                <option key={a.id} value={a.id}>
+                  {a.id === currentUserId ? `${a.full_name || 'Me'} (me)` : `${a.full_name || 'User'}${isAgentProfile(a) ? ' (agent)' : ''}`}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Status pills */}
         <div>
@@ -294,10 +345,21 @@ export default function TaskDetailView({
         {/* Due date */}
         {!isDone && (
           <div>
-            <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Due Date</p>
+            <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5 flex items-baseline gap-2">
+              Due Date
+              {localDue && (() => {
+                const diff = daysUntil(localDue, localYmd())
+                return (
+                  <span className={`normal-case tracking-normal text-xs font-medium ${diff < 0 ? 'text-red-600' : 'text-slate-700'}`}>
+                    {friendlyDate(localDue, localYmd())}
+                    {diff === 0 ? ' · today' : diff === 1 ? ' · tomorrow' : diff < 0 ? ` · ${-diff}d late` : ''}
+                  </span>
+                )
+              })()}
+            </p>
             <div className="flex gap-1.5 mb-1.5">
               {[['Today', 0], ['Tomorrow', 1], ['Next week', 7]].map(([label, days]) => {
-                const val = (() => { const d = new Date(); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10) })()
+                const val = addDaysYmd(localYmd(), days)
                 return (
                   <button
                     key={label}
@@ -334,32 +396,85 @@ export default function TaskDetailView({
           </div>
         )}
 
-        {/* Description */}
+        {/* Description: the main writing area. Lines starting "- [ ]" show as tick boxes. */}
         <div>
-          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Description</p>
-          <textarea
-            value={localBody}
-            onChange={e => setLocalBody(e.target.value)}
-            onBlur={saveBody}
-            rows={3}
-            placeholder="Add description…"
-            className={`w-full text-sm px-3 py-2 resize-none ${FIELD_CLS}`}
-          />
+          <div className="flex items-center gap-2 mb-1">
+            <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Description</p>
+            {showChecklist && (
+              <>
+                <span className="text-[11px] font-medium text-slate-400 tabular-nums">{progress.done}/{progress.total}</span>
+                <button
+                  type="button"
+                  onClick={() => setEditingBody(true)}
+                  className="ml-auto flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-600"
+                >
+                  <Pencil size={11} /> Edit
+                </button>
+              </>
+            )}
+          </div>
+          {showChecklist ? (
+            <div className="text-sm text-slate-700 space-y-0.5 rounded-lg border border-transparent">
+              {parseChecklist(localBody).map(l => l.kind === 'check' ? (
+                <label key={l.line} className="flex items-start gap-2 py-0.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={l.checked}
+                    onChange={() => handleToggleCheck(l.line)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-green-600 cursor-pointer flex-shrink-0"
+                  />
+                  <span className={l.checked ? 'line-through text-slate-400' : ''}>{l.text || '\u00a0'}</span>
+                </label>
+              ) : (
+                <p
+                  key={l.line}
+                  onClick={() => setEditingBody(true)}
+                  className="whitespace-pre-wrap break-words cursor-text min-h-[1.25rem]"
+                >
+                  {l.text}
+                </p>
+              ))}
+            </div>
+          ) : (
+            <textarea
+              value={localBody}
+              onChange={e => setLocalBody(e.target.value)}
+              onBlur={() => { saveBody(); setEditingBody(false) }}
+              autoFocus={editingBody}
+              rows={editingBody ? Math.min(12, Math.max(4, localBody.split('\n').length + 1)) : 4}
+              placeholder="Add description… (start a line with - [ ] for a checklist)"
+              className={`w-full text-sm px-3 py-2 resize-y ${FIELD_CLS}`}
+            />
+          )}
           {savingBody && <p className="text-[10px] text-slate-400 mt-0.5">Saving…</p>}
         </div>
 
-        {/* Notes */}
+        {/* Notes and updates: smaller, folded away when empty. Hermes writes its results here,
+            so this view never merges or clears it; only your own typing saves. */}
         <div>
-          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">Notes</p>
-          <textarea
-            value={localNotes}
-            onChange={e => setLocalNotes(e.target.value)}
-            onBlur={saveNotes}
-            rows={4}
-            placeholder="Add notes…"
-            className={`w-full text-sm px-3 py-2 resize-none ${FIELD_CLS}`}
-          />
-          {savingNotes && <p className="text-[10px] text-slate-400 mt-0.5">Saving…</p>}
+          {notesVisible ? (
+            <>
+              <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mb-1">Notes and updates</p>
+              <textarea
+                value={localNotes}
+                onChange={e => setLocalNotes(e.target.value)}
+                onBlur={saveNotes}
+                autoFocus={notesOpen && !safeStr(task.fields[FIELDS.NOTES])}
+                rows={3}
+                placeholder="Add a note or update…"
+                className={`w-full text-xs px-2.5 py-1.5 resize-y ${FIELD_CLS}`}
+              />
+              {savingNotes && <p className="text-[10px] text-slate-400 mt-0.5">Saving…</p>}
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setNotesOpen(true)}
+              className="flex items-center gap-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wide hover:text-slate-600"
+            >
+              <ChevronRight size={12} /> Notes and updates
+            </button>
+          )}
         </div>
 
         {/* Comments */}
