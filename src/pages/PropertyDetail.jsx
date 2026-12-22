@@ -12,6 +12,7 @@ import EditTenantModal from '../components/EditTenantModal'
 import AlertsPanel from '../components/AlertsPanel'
 import RentalAnalyzer from '../components/RentalAnalyzer'
 import TenantLogPanel from '../components/TenantLogPanel'
+import WalkthroughsPanel from '../components/WalkthroughsPanel'
 import { useAlerts } from '../hooks/useAlerts'
 import toast from 'react-hot-toast'
 
@@ -753,6 +754,8 @@ export default function PropertyDetail() {
           )}
         </div>
       </div>}
+
+      {isAdmin && <WalkthroughsPanel propertyId={id} />}
 
       {/* Maintenance */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
