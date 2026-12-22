@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { notify } from '../lib/notifications'
+import { FIELD_CLS } from '../lib/fieldStyles'
 
 const safeStr = v => (v == null ? '' : String(v))
 
@@ -157,7 +158,7 @@ export default function TaskComments({ taskId, taskAssigneeId, currentUserId, ta
           value={body}
           onChange={e => setBody(e.target.value)}
           placeholder="Add a comment…"
-          className="flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-slate-300"
+          className={`flex-1 text-xs px-2.5 py-1.5 ${FIELD_CLS}`}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) handlePost(e) }}
         />
         <button

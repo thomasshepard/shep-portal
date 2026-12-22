@@ -1,5 +1,6 @@
 import { supabase } from './supabase.js'
 import { airtableFetch } from './airtable.js'
+import { chunk as chunkList } from './taskDates.js'
 
 // Tasks Airtable helper — all CRUD for the Tasks module.
 // Field IDs discovered by running scripts/setup-tasks-table.js against appYVLCn1NVLevdry.
@@ -132,6 +133,24 @@ export async function createTask({
 /** Update a task — only pass fields to change. */
 export async function updateTask(recordId, fields) {
   return apiRequest('PATCH', withFieldIds(`${BASE_URL}/${recordId}`), { fields, typecast: true })
+}
+
+/**
+ * Update many tasks: `updates` is [{ id, fields }]. Airtable takes at most 10 records per
+ * request and about 5 requests a second per base, so this sends groups of 10, one after
+ * another, with a pause between groups. The pause is about a second because, for non-admin
+ * users, airtable-proxy also reads each record once before the write.
+ */
+export async function updateTasksBatch(updates) {
+  const out = []
+  const groups = chunkList(updates, 10)
+  for (let i = 0; i < groups.length; i++) {
+    if (i > 0) await new Promise(r => setTimeout(r, 1100))
+    const records = groups[i].map(({ id, fields }) => ({ id, fields }))
+    const json = await apiRequest('PATCH', withFieldIds(BASE_URL), { records, typecast: true })
+    out.push(...(json.records || []))
+  }
+  return out
 }
 
 /** Delete a task. */

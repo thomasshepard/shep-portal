@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
-import { Star, Trash2, ExternalLink, Copy, Check, Maximize2 } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { Star, Trash2, ExternalLink, Copy, Check, Maximize2, MoreHorizontal } from 'lucide-react'
 import { FIELDS } from '../lib/tasks'
+import { FIELD_CLS } from '../lib/fieldStyles'
 import TaskComments from './TaskComments'
 
 const safeStr = (v) => (v == null ? '' : String(v))
@@ -55,6 +56,20 @@ export default function TaskDetailView({
   const [savingNotes, setSavingNotes] = useState(false)
   const [copied,      setCopied]      = useState(false)
   const [linkCopied,  setLinkCopied]  = useState(false)
+  const [menuOpen,    setMenuOpen]    = useState(false)
+  const menuRef = useRef(null)
+
+  // Close the ⋯ menu on an outside click
+  useEffect(() => {
+    if (!menuOpen) return
+    function onDown(e) { if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('touchstart', onDown)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('touchstart', onDown)
+    }
+  }, [menuOpen])
 
   const status    = safeStr(task.fields[FIELDS.STATUS])
   const module    = safeStr(task.fields[FIELDS.MODULE]) || 'Manual'
@@ -198,6 +213,31 @@ export default function TaskDetailView({
               <Maximize2 size={13} />
             </button>
           )}
+          {/* More menu (Delete lives here, away from everyday taps) */}
+          <div className="relative" ref={menuRef}>
+            <button
+              onClick={() => setMenuOpen(v => !v)}
+              title="More"
+              aria-label="More actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className="p-1.5 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              style={{ minWidth: 32, minHeight: 32, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <MoreHorizontal size={15} />
+            </button>
+            {menuOpen && (
+              <div role="menu" className="absolute right-0 top-full mt-1 z-10 w-40 bg-white border border-slate-200 rounded-lg shadow-lg py-1">
+                <button
+                  role="menuitem"
+                  onClick={() => { setMenuOpen(false); onDelete(task) }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50 text-left"
+                >
+                  <Trash2 size={14} /> Delete task
+                </button>
+              </div>
+            )}
+          </div>
           {/* Close */}
           <button
             onClick={onClose}
@@ -279,7 +319,7 @@ export default function TaskDetailView({
                 type="date"
                 value={localDue}
                 onChange={e => handleDueChange(e.target.value)}
-                className="flex-1 text-sm border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                className={`flex-1 text-sm px-2 py-1.5 ${FIELD_CLS}`}
               />
               {localDue && (
                 <button
@@ -303,7 +343,7 @@ export default function TaskDetailView({
             onBlur={saveBody}
             rows={3}
             placeholder="Add description…"
-            className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-slate-300 resize-none"
+            className={`w-full text-sm px-3 py-2 resize-none ${FIELD_CLS}`}
           />
           {savingBody && <p className="text-[10px] text-slate-400 mt-0.5">Saving…</p>}
         </div>
@@ -317,7 +357,7 @@ export default function TaskDetailView({
             onBlur={saveNotes}
             rows={4}
             placeholder="Add notes…"
-            className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-slate-300 resize-none"
+            className={`w-full text-sm px-3 py-2 resize-none ${FIELD_CLS}`}
           />
           {savingNotes && <p className="text-[10px] text-slate-400 mt-0.5">Saving…</p>}
         </div>
@@ -327,24 +367,14 @@ export default function TaskDetailView({
 
       </div>
 
-      {/* ── Footer ────────────────────────────────────────────────────────── */}
-      <div className="border-t border-slate-100 px-5 py-3 flex items-center justify-between">
-        {variant === 'page' ? (
+      {/* ── Footer (full-page view only; the drawer closes with ×, Esc or a click outside) ── */}
+      {variant === 'page' && (
+        <div className="border-t border-slate-100 px-5 py-3">
           <button onClick={onClose} className="text-sm text-slate-500 hover:text-slate-700">
             ← All tasks
           </button>
-        ) : (
-          <button onClick={onClose} className="text-sm text-slate-500 hover:text-slate-700">
-            Close
-          </button>
-        )}
-        <button
-          onClick={() => onDelete(task)}
-          className="flex items-center gap-1 text-xs text-red-500 hover:text-red-700"
-        >
-          <Trash2 size={13} /> Delete
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   )
 }
