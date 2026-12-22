@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Star, Trash2, ExternalLink, Copy, Check, Maximize2, MoreHorizontal } from 'lucide-react'
 import { FIELDS } from '../lib/tasks'
+import { resolveActionUrl } from '../lib/actionUrl'
 import { FIELD_CLS } from '../lib/fieldStyles'
 import TaskComments from './TaskComments'
 
@@ -75,7 +76,7 @@ export default function TaskDetailView({
   const module    = safeStr(task.fields[FIELDS.MODULE]) || 'Manual'
   const isDone    = status === 'Done'
   const isStarred = task.fields[FIELDS.TODAY] === true
-  const actionUrl = safeStr(task.fields[FIELDS.ACTION_URL])
+  const actionLink = resolveActionUrl(task.fields[FIELDS.ACTION_URL], import.meta.env.BASE_URL)
   const modulePillCls = MODULE_PILL[module] || MODULE_PILL['Manual']
 
   // Sync local state when task prop changes
@@ -256,14 +257,13 @@ export default function TaskDetailView({
         {/* Meta strip */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${modulePillCls}`}>{module}</span>
-          {actionUrl && (
+          {actionLink && (
             <a
-              href={actionUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={actionLink.href}
+              {...(actionLink.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
               className="text-xs text-slate-500 flex items-center gap-0.5 hover:text-slate-700"
             >
-              Open <ExternalLink size={10} />
+              Open {actionLink.external && <ExternalLink size={10} />}
             </a>
           )}
         </div>

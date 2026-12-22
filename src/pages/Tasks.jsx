@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase'
 import { fetchTasks, fetchTaskById, createTask, updateTask, updateTasksBatch, deleteTask, dismissLinkedNotification, FIELDS } from '../lib/tasks'
 import { localYmd, nextWeekYmd, daysUntil, overdueTier } from '../lib/taskDates'
 import { notify } from '../lib/notifications'
+import { resolveActionUrl } from '../lib/actionUrl'
 import TaskDrawer from '../components/TaskDrawer'
 import TaskCatchUp from '../components/TaskCatchUp'
 
@@ -343,7 +344,7 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
   const module    = safeStr(task.fields[FIELDS.MODULE]) || 'Manual'
   const dueStr    = safeStr(task.fields[FIELDS.DUE_DATE])
   const body      = safeStr(task.fields[FIELDS.BODY])
-  const actionUrl = safeStr(task.fields[FIELDS.ACTION_URL])
+  const actionLink = resolveActionUrl(task.fields[FIELDS.ACTION_URL], import.meta.env.BASE_URL)
   const isStarred = task.fields[FIELDS.TODAY] === true
   const isDone    = status === 'Done'
   const completedLabel = isDone ? fmtCompletedDate(safeStr(task.fields[FIELDS.COMPLETED_AT])) : null
@@ -435,7 +436,7 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
   return (
     <div
       id={`task-${task.id}`}
-      className="relative bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden mb-2"
+      className="relative isolate bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden mb-2"
       style={entranceStyle}
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
@@ -455,54 +456,56 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
       {/* Left accent */}
       <div className={`absolute left-0 top-0 bottom-0 w-1 ${accent}`} />
 
-      {/* Top-right buttons: copy-link + copy-content + maximize + star */}
-      <div className="absolute top-2 right-2 z-10 flex items-center gap-0.5">
-        <button
-          onClick={handleCopyLink}
-          className="p-1.5 rounded-md text-slate-300 hover:text-slate-500 hover:bg-slate-50 transition-colors"
-          aria-label="Copy link to task"
-          style={{ minWidth: 36, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-        </button>
-        <button
-          onClick={handleCopy}
-          className="p-1.5 rounded-md text-slate-300 hover:text-slate-500 hover:bg-slate-50 transition-colors"
-          aria-label="Copy task"
-          style={{ minWidth: 36, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-        >
-          {copied
-            ? <Check size={13} className="text-green-500" />
-            : <Copy size={13} />
-          }
-        </button>
-        {onOpenDrawer && (
-          <button
-            onClick={e => { e.stopPropagation(); onOpenDrawer(task.id) }}
-            className="p-1.5 rounded-md text-slate-300 hover:text-slate-500 hover:bg-slate-50 transition-colors"
-            aria-label="Open task detail"
-            style={{ minWidth: 36, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Maximize2 size={13} />
+      <div className="pl-3 pr-2 pt-2 pb-2">
+        {/* Title + row buttons */}
+        <div className="flex items-start gap-1">
+          <button className="flex-1 min-w-0 text-left pt-1" onClick={() => setExpanded(e => !e)}>
+            <p className={`text-sm font-medium leading-snug break-words ${isDone ? 'line-through text-slate-400' : 'text-slate-800'}`}>
+              {title}
+            </p>
           </button>
-        )}
-        <button
-          onClick={e => { e.stopPropagation(); onStarToggle(task) }}
-          className="p-1.5"
-          aria-label={isStarred ? 'Unstar task' : 'Star task'}
-          style={{ minWidth: 36, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-        >
-          <Star size={14} className={isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-300 hover:text-amber-300'} />
-        </button>
-      </div>
-
-      <div className="pl-3 pr-20 pt-3 pb-2">
-        {/* Title */}
-        <button className="w-full text-left" onClick={() => setExpanded(e => !e)}>
-          <p className={`text-sm font-medium leading-snug ${isDone ? 'line-through text-slate-400' : 'text-slate-800'}`}>
-            {title}
-          </p>
-        </button>
+          {/* Row buttons: copy-link + copy-content + maximize + star. In the flow beside the title
+            (not absolutely positioned) so long titles wrap before them instead of running under them. */}
+          <div className="flex items-center gap-0.5 flex-shrink-0 -mt-1.5 -mr-1">
+            <button
+              onClick={handleCopyLink}
+              className="p-1.5 rounded-md text-slate-300 hover:text-slate-500 hover:bg-slate-50 transition-colors"
+              aria-label="Copy link to task"
+              style={{ minWidth: 36, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </button>
+            <button
+              onClick={handleCopy}
+              className="p-1.5 rounded-md text-slate-300 hover:text-slate-500 hover:bg-slate-50 transition-colors"
+              aria-label="Copy task"
+              style={{ minWidth: 36, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              {copied
+                ? <Check size={13} className="text-green-500" />
+                : <Copy size={13} />
+              }
+            </button>
+            {onOpenDrawer && (
+              <button
+                onClick={e => { e.stopPropagation(); onOpenDrawer(task.id) }}
+                className="p-1.5 rounded-md text-slate-300 hover:text-slate-500 hover:bg-slate-50 transition-colors"
+                aria-label="Open task detail"
+                style={{ minWidth: 36, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <Maximize2 size={13} />
+              </button>
+            )}
+            <button
+              onClick={e => { e.stopPropagation(); onStarToggle(task) }}
+              className="p-1.5"
+              aria-label={isStarred ? 'Unstar task' : 'Star task'}
+              style={{ minWidth: 36, minHeight: 36, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Star size={14} className={isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-300 hover:text-amber-300'} />
+            </button>
+          </div>
+        </div>
 
         {/* Meta row */}
         <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
@@ -513,15 +516,14 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
           {isDone && completedLabel && (
             <span className="text-[11px] text-slate-400">{completedLabel}</span>
           )}
-          {actionUrl && (
+          {actionLink && (
             <a
-              href={actionUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={actionLink.href}
+              {...(actionLink.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
               className={`text-[11px] font-medium flex items-center gap-0.5 ${MODULE_TEXT[module] || 'text-slate-500'}`}
               onClick={e => e.stopPropagation()}
             >
-              Open <ExternalLink size={10} />
+              Open {actionLink.external && <ExternalLink size={10} />}
             </a>
           )}
         </div>
@@ -803,7 +805,7 @@ function TaskListRow({ task, flashStatus, onOpen, onStatusChange, onStarToggle }
   const module    = safeStr(task.fields[FIELDS.MODULE]) || 'Manual'
   const status    = safeStr(task.fields[FIELDS.STATUS])
   const dueStr    = safeStr(task.fields[FIELDS.DUE_DATE])
-  const actionUrl = safeStr(task.fields[FIELDS.ACTION_URL])
+  const actionLink = resolveActionUrl(task.fields[FIELDS.ACTION_URL], import.meta.env.BASE_URL)
   const isStarred = task.fields[FIELDS.TODAY] === true
   const chip      = dueDateChip(dueStr)
 
@@ -845,14 +847,13 @@ function TaskListRow({ task, flashStatus, onOpen, onStatusChange, onStarToggle }
       <span title={chip?.title} className={`justify-self-start text-[11px] font-medium px-2 py-0.5 rounded-full ${chip ? chip.cls : 'text-slate-300'}`}>
         {chip ? chip.label : 'No date'}
       </span>
-      {actionUrl ? (
+      {actionLink ? (
         <a
-          href={actionUrl}
-          target="_blank"
-          rel="noopener noreferrer"
+          href={actionLink.href}
+          {...(actionLink.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
           className="justify-self-end text-[11px] font-medium flex items-center gap-0.5 text-slate-500 hover:text-slate-800"
         >
-          Open <ExternalLink size={10} />
+          Open {actionLink.external && <ExternalLink size={10} />}
         </a>
       ) : <span />}
     </div>
@@ -1411,7 +1412,7 @@ export default function Tasks() {
       `}</style>
 
       {/* ── Sticky header ─────────────────────────────────────────────────── */}
-      <div className="sticky top-0 bg-slate-50 z-10">
+      <div className="sticky top-0 bg-slate-50 z-20">
         <div className="px-4 sm:px-6 pt-4 pb-2">
           {/* Title row */}
           <div className="flex items-center gap-3 mb-0.5">
