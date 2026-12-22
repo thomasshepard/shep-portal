@@ -1,11 +1,13 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Plus, ChevronLeft, ChevronDown, Star, Trash2, ExternalLink, Copy, Check, Search, X, Maximize2, Mail } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { supabase } from '../lib/supabase'
-import { fetchTasks, fetchTaskById, createTask, updateTask, deleteTask, dismissLinkedNotification, FIELDS } from '../lib/tasks'
+import { fetchTasks, fetchTaskById, createTask, updateTask, updateTasksBatch, deleteTask, dismissLinkedNotification, FIELDS } from '../lib/tasks'
+import { localYmd, nextWeekYmd, daysUntil, overdueTier } from '../lib/taskDates'
 import { notify } from '../lib/notifications'
 import TaskDrawer from '../components/TaskDrawer'
+import TaskCatchUp from '../components/TaskCatchUp'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const safeStr = (v) => (v == null ? '' : String(v))
@@ -53,12 +55,22 @@ const DONE_BUCKET_KEYS = ['Today', 'This week', 'This month', 'Older']
 const DEFAULT_BUCKETS  = { Today: true, 'This week': true, 'This month': false, Older: false }
 
 // ── Due-date chip ──────────────────────────────────────────────────────────────
+// Overdue badges are tiered so a task 1 day late doesn't look like one 225 days late:
+// red 1 to 7 days, amber 8 to 30, gray "Stale" past 30. tabular-nums lines the counts up.
+const OVERDUE_CHIP = {
+  recent: { word: 'Overdue', cls: 'text-red-600 bg-red-50 tabular-nums' },
+  aging:  { word: 'Overdue', cls: 'text-amber-700 bg-amber-100 tabular-nums' },
+  stale:  { word: 'Stale',   cls: 'text-slate-500 bg-slate-100 tabular-nums' },
+}
 function dueDateChip(dateStr) {
   if (!dateStr) return null
-  const today = new Date(); today.setHours(0,0,0,0)
   const due   = new Date(dateStr + 'T00:00:00')
-  const diff  = Math.round((due - today) / 86400000)
-  if (diff < 0)   return { label: `Overdue ${Math.abs(diff)}d`, cls: 'text-red-600 bg-red-50' }
+  const diff  = daysUntil(dateStr, localYmd())
+  if (diff == null) return null
+  if (diff < 0) {
+    const { word, cls } = OVERDUE_CHIP[overdueTier(-diff)]
+    return { label: `${word} ${-diff}d`, cls, title: `Due ${due.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}` }
+  }
   if (diff === 0) return { label: 'Due today',  cls: 'text-amber-600 bg-amber-50' }
   if (diff === 1) return { label: 'Tomorrow',   cls: 'text-amber-600 bg-amber-50' }
   if (diff <= 7)  return { label: `${diff}d left`, cls: 'text-amber-600 bg-amber-50' }
@@ -174,11 +186,25 @@ function bucketDoneTasks(tasks) {
 }
 
 // ── Toast ─────────────────────────────────────────────────────────────────────
-function Toast({ message, onDone }) {
-  useEffect(() => { const t = setTimeout(onDone, 2500); return () => clearTimeout(t) }, [onDone])
+// toast = { id, message, actionLabel?, onAction?, duration? }
+function Toast({ toast, onDone }) {
+  const { id, message, actionLabel, onAction, duration = 2500 } = toast
+  useEffect(() => { const t = setTimeout(onDone, duration); return () => clearTimeout(t) }, [id, duration, onDone])
   return (
-    <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-800 text-white text-sm px-4 py-2 rounded-full shadow-lg whitespace-nowrap">
-      {message}
+    <div
+      role="status"
+      className="fixed bottom-24 md:bottom-8 left-1/2 -translate-x-1/2 z-[60] bg-slate-800 text-white text-sm pl-4 pr-2 py-2 rounded-full shadow-lg whitespace-nowrap flex items-center gap-3"
+      style={actionLabel ? undefined : { paddingRight: '1rem' }}
+    >
+      <span>{message}</span>
+      {actionLabel && (
+        <button
+          onClick={() => { onAction?.(); onDone() }}
+          className="text-amber-300 font-semibold px-2 py-0.5 rounded-full hover:bg-white/10"
+        >
+          {actionLabel}
+        </button>
+      )}
     </div>
   )
 }
@@ -482,7 +508,7 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
         <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
           <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${modulePillCls}`}>{module}</span>
           {chip && !isDone && (
-            <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${chip.cls}`}>{chip.label}</span>
+            <span title={chip.title} className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${chip.cls}`}>{chip.label}</span>
           )}
           {isDone && completedLabel && (
             <span className="text-[11px] text-slate-400">{completedLabel}</span>
@@ -741,7 +767,38 @@ function SearchResults({ tasks, query, cardPropsOf }) {
 }
 
 // ── TaskListRow (desktop list view) ───────────────────────────────────────────
-function TaskListRow({ task, onOpen, onStatusChange, onStarToggle }) {
+// Completion circle: click completes (with Undo), Shift+click toggles In Progress.
+function CompleteCircle({ status, flashStatus, onClick }) {
+  const showDone = flashStatus === 'Done' || status === 'Done'
+  const inProg   = !showDone && (flashStatus || status) === 'In Progress'
+  const label    = inProg ? 'In progress. Click to complete, Shift+click to move back to To Do' : 'Complete task (Shift+click: In progress)'
+  return (
+    <button
+      onClick={onClick}
+      onMouseDown={e => { if (e.shiftKey) e.preventDefault() }} // no text selection on Shift+click
+      title={label}
+      aria-label={label}
+      className="group/circle flex items-center justify-center w-7 h-7 rounded-full hover:bg-slate-100"
+    >
+      <span
+        className={`flex items-center justify-center w-[18px] h-[18px] rounded-full border-2 transition-colors ${
+          showDone ? 'bg-green-500 border-green-500'
+          : inProg ? 'border-blue-500'
+          : 'border-slate-300 group-hover/circle:border-green-500'
+        }`}
+        style={showDone ? { animation: 'taskFlashIcon 0.35s ease-out' } : undefined}
+      >
+        {showDone
+          ? <Check size={11} strokeWidth={3} className="text-white" />
+          : inProg
+            ? <span className="w-2 h-2 rounded-full bg-blue-500" />
+            : <Check size={11} strokeWidth={3} className="text-green-500 opacity-0 group-hover/circle:opacity-60" />}
+      </span>
+    </button>
+  )
+}
+
+function TaskListRow({ task, flashStatus, onOpen, onStatusChange, onStarToggle }) {
   const title     = safeStr(task.fields[FIELDS.TITLE])
   const module    = safeStr(task.fields[FIELDS.MODULE]) || 'Manual'
   const status    = safeStr(task.fields[FIELDS.STATUS])
@@ -750,38 +807,42 @@ function TaskListRow({ task, onOpen, onStatusChange, onStarToggle }) {
   const isStarred = task.fields[FIELDS.TODAY] === true
   const chip      = dueDateChip(dueStr)
 
+  function handleCircle(e) {
+    if (flashStatus) return // already animating a change
+    if (e.shiftKey) onStatusChange(task, status === 'In Progress' ? 'To Do' : 'In Progress')
+    else            onStatusChange(task, 'Done')
+  }
+
   return (
     <div
       id={`task-${task.id}`}
-      className="grid grid-cols-[4px_28px_minmax(0,1fr)_6.5rem_7.5rem_7rem_3.5rem] items-center gap-2 pr-3 py-1.5 hover:bg-slate-50"
+      className="group grid grid-cols-[4px_28px_minmax(0,1fr)_6.5rem_7rem_3.5rem] items-center gap-2 pr-3 py-1.5 hover:bg-slate-50"
     >
       <div className={`self-stretch rounded-r ${MODULE_ACCENT[module] || MODULE_ACCENT['Manual']}`} />
-      <button
-        onClick={() => onStarToggle(task)}
-        className="flex items-center justify-center w-7 h-7 rounded hover:bg-slate-100"
-        aria-label={isStarred ? 'Unstar task' : 'Star task'}
-      >
-        <Star size={14} className={isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-300'} />
-      </button>
-      <button
-        onClick={() => onOpen(task.id)}
-        className="text-left text-sm text-slate-800 truncate hover:text-slate-950 hover:underline"
-        title={title}
-      >
-        {title}
-      </button>
+      <CompleteCircle status={status} flashStatus={flashStatus} onClick={handleCircle} />
+      <div className="flex items-center gap-1 min-w-0">
+        <button
+          onClick={() => onOpen(task.id)}
+          className={`text-left text-sm truncate hover:underline ${flashStatus === 'Done' ? 'text-slate-400 line-through' : 'text-slate-800 hover:text-slate-950'}`}
+          title={title}
+        >
+          {title}
+        </button>
+        <button
+          onClick={() => onStarToggle(task)}
+          className={`flex-shrink-0 flex items-center justify-center w-6 h-6 rounded hover:bg-slate-100 transition-opacity ${
+            isStarred ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+          }`}
+          aria-label={isStarred ? 'Remove from Today' : 'Star for Today'}
+          title={isStarred ? 'Remove from Today' : 'Star for Today'}
+        >
+          <Star size={13} className={isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-300 hover:text-amber-400'} />
+        </button>
+      </div>
       <span className={`justify-self-start text-[11px] font-medium px-2 py-0.5 rounded-full truncate max-w-full ${MODULE_PILL_BG[module] || MODULE_PILL_BG['Manual']}`}>
         {module}
       </span>
-      <select
-        value={status}
-        onChange={e => onStatusChange(task, e.target.value)}
-        aria-label="Status"
-        className={`text-[11px] font-medium rounded-md border-0 py-1 pl-2 pr-6 cursor-pointer focus:ring-2 focus:ring-slate-300 ${STATUS_CONFIG[status]?.pillCls || 'bg-slate-100 text-slate-600'}`}
-      >
-        {ALL_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-      </select>
-      <span className={`justify-self-start text-[11px] font-medium px-2 py-0.5 rounded-full ${chip ? chip.cls : 'text-slate-300'}`}>
+      <span title={chip?.title} className={`justify-self-start text-[11px] font-medium px-2 py-0.5 rounded-full ${chip ? chip.cls : 'text-slate-300'}`}>
         {chip ? chip.label : 'No date'}
       </span>
       {actionUrl ? (
@@ -799,7 +860,7 @@ function TaskListRow({ task, onOpen, onStatusChange, onStarToggle }) {
 }
 
 // ── ListView (desktop) ────────────────────────────────────────────────────────
-function ListView({ openTasks, doneTasks, showDone, onToggleDone, doneBuckets, toggleBucket, cardPropsOf, onOpen, onStatusChange, onStarToggle, onAdd }) {
+function ListView({ openTasks, doneTasks, showDone, onToggleDone, doneBuckets, toggleBucket, cardPropsOf, onOpen, onStatusChange, onStarToggle, onAdd, onCatchUp }) {
   const grouped = {}
   for (const task of [...openTasks].sort(compareDue)) {
     const g = dueGroup(safeStr(task.fields[FIELDS.DUE_DATE]))
@@ -813,12 +874,22 @@ function ListView({ openTasks, doneTasks, showDone, onToggleDone, doneBuckets, t
         ? <ColEmpty colKey="todo" onAdd={onAdd} />
         : DUE_GROUPS.filter(g => grouped[g]).map(g => (
           <section key={g} className="mb-4">
-            <h2 className={`text-xs font-semibold mb-1.5 ${DUE_GROUP_CLS[g]}`}>
-              {g} <span className="text-slate-400 font-normal">({grouped[g].length})</span>
-            </h2>
+            <div className="flex items-center gap-3 mb-1.5">
+              <h2 className={`text-xs font-semibold ${DUE_GROUP_CLS[g]}`}>
+                {g} <span className="text-slate-400 font-normal">({grouped[g].length})</span>
+              </h2>
+              {g === 'Overdue' && onCatchUp && (
+                <button
+                  onClick={onCatchUp}
+                  className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-red-200 text-red-600 bg-white hover:border-red-400 hover:bg-red-50"
+                >
+                  Catch up
+                </button>
+              )}
+            </div>
             <div className="bg-white rounded-xl border border-slate-100 shadow-sm divide-y divide-slate-100 overflow-hidden">
               {grouped[g].map(task => (
-                <TaskListRow key={task.id} task={task} onOpen={onOpen} onStatusChange={onStatusChange} onStarToggle={onStarToggle} />
+                <TaskListRow key={task.id} task={task} flashStatus={cardPropsOf(task).flashStatus} onOpen={onOpen} onStatusChange={onStatusChange} onStarToggle={onStarToggle} />
               ))}
             </div>
           </section>
@@ -907,6 +978,8 @@ export default function Tasks() {
   const [nudgeTaskId,     setNudgeTaskId]     = useState(null)
   const [drawerTask,      setDrawerTask]      = useState(null)
   const [sendingReminder, setSendingReminder] = useState(false)
+  const [catchUpIds,      setCatchUpIds]      = useState(null) // ids frozen when Catch up opens
+  const pendingDeletes = useRef(new Map()) // task id → { timer, task, index }
 
   const userId = session?.user?.id
 
@@ -1026,7 +1099,67 @@ export default function Tasks() {
     safeStr(t.fields[FIELDS.STATUS]) !== 'Done' && isOverdue(safeStr(t.fields[FIELDS.DUE_DATE]))
   ).length
 
-  function showToast(msg) { setToast(msg) }
+  // showToast('Saved') or showToast('Task deleted', { actionLabel: 'Undo', onAction, duration })
+  const clearToast = useCallback(() => setToast(null), [])
+  function showToast(msg, opts = {}) {
+    setToast({ id: `${Date.now()}-${Math.random()}`, message: msg, ...opts })
+  }
+
+  // Deletes wait a few seconds so they can be undone. If the page unmounts first,
+  // run them right away rather than drop them.
+  useEffect(() => {
+    const pending = pendingDeletes.current
+    return () => {
+      for (const [id, { timer }] of pending) {
+        clearTimeout(timer)
+        deleteTask(id).catch(err => console.error('[Tasks] delete on leave failed:', err))
+      }
+      pending.clear()
+    }
+  }, [])
+
+  const overdueOpenTasks = [...byStatus('To Do'), ...byStatus('In Progress')]
+    .filter(t => isOverdue(safeStr(t.fields[FIELDS.DUE_DATE])))
+    .sort(compareDue)
+  const tasksById = Object.fromEntries(allTasks.map(t => [t.id, t]))
+
+  function openCatchUp() {
+    if (overdueOpenTasks.length === 0) { showToast('Nothing overdue'); return }
+    setCatchUpIds(overdueOpenTasks.map(t => t.id))
+  }
+
+  function handleCatchUpAction(task, action) {
+    const today = localYmd()
+    if (action === 'done')     return handleStatusChange(task, 'Done')
+    if (action === 'today')    { handleDueDateChange(task.id, today).catch(() => { loadTasks(); showToast('Failed to save') }); showToast('Moved to today') }
+    if (action === 'nextWeek') { handleDueDateChange(task.id, nextWeekYmd(today)).catch(() => { loadTasks(); showToast('Failed to save') }); showToast('Moved to next week') }
+    if (action === 'noDate')   { handleDueDateChange(task.id, null).catch(() => { loadTasks(); showToast('Failed to save') }); showToast('Due date cleared') }
+  }
+
+  async function handleMoveAllToday(tasks) {
+    if (tasks.length === 0) return
+    const today = localYmd()
+    const before = tasks.map(t => ({ id: t.id, fields: { [FIELDS.DUE_DATE]: t.fields[FIELDS.DUE_DATE] || null } }))
+    const ids = new Set(tasks.map(t => t.id))
+    setAllTasks(prev => prev.map(t => ids.has(t.id) ? { ...t, fields: { ...t.fields, [FIELDS.DUE_DATE]: today } } : t))
+    try {
+      await updateTasksBatch(tasks.map(t => ({ id: t.id, fields: { [FIELDS.DUE_DATE]: today } })))
+      showToast(`Moved ${tasks.length} task${tasks.length !== 1 ? 's' : ''} to today`, {
+        actionLabel: 'Undo',
+        duration: 6000,
+        onAction: async () => {
+          const prevDue = Object.fromEntries(before.map(b => [b.id, b.fields[FIELDS.DUE_DATE]]))
+          setAllTasks(prev => prev.map(t => t.id in prevDue ? { ...t, fields: { ...t.fields, [FIELDS.DUE_DATE]: prevDue[t.id] } } : t))
+          try { await updateTasksBatch(before) }
+          catch { loadTasks(); showToast('Undo failed, reloading') }
+        },
+      })
+    } catch (err) {
+      console.error('[Tasks] move all failed:', err)
+      loadTasks()
+      showToast('Some tasks did not move, reloading')
+    }
+  }
 
   async function handleStatusChange(task, newStatus) {
     const today  = new Date().toISOString().slice(0, 10)
@@ -1045,7 +1178,12 @@ export default function Tasks() {
     const updated = { ...task, fields: { ...task.fields, ...fields } }
     setFlashMap(prev => ({ ...prev, [task.id]: newStatus }))
     const TOASTS = { 'Done': '✓ Marked complete', 'In Progress': '→ In progress', 'To Do': '↩ Moved to To Do' }
-    showToast(TOASTS[newStatus] || 'Status updated')
+    const prevStatus = safeStr(task.fields[FIELDS.STATUS]) || 'To Do'
+    if (newStatus === 'Done' && prevStatus !== 'Done') {
+      showToast(TOASTS.Done, { actionLabel: 'Undo', duration: 5000, onAction: () => handleStatusChange(updated, prevStatus) })
+    } else {
+      showToast(TOASTS[newStatus] || 'Status updated')
+    }
 
     setTimeout(() => {
       setFlashMap(prev => { const n = { ...prev }; delete n[task.id]; return n })
@@ -1071,11 +1209,38 @@ export default function Tasks() {
     catch { setAllTasks(prev => prev.map(t => t.id === task.id ? task : t)); showToast('Failed to update') }
   }
 
-  async function handleDelete(task) {
+  // Delete waits 5 seconds behind an Undo toast before it reaches Airtable.
+  function handleDelete(task) {
+    if (pendingDeletes.current.has(task.id)) return
+    const index = allTasks.findIndex(t => t.id === task.id)
     setAllTasks(prev => prev.filter(t => t.id !== task.id))
-    showToast('Task deleted')
-    try { await deleteTask(task.id) }
-    catch { setAllTasks(prev => [...prev, task]); showToast('Failed to delete task') }
+    if (taskId === task.id) navigate('/tasks')
+
+    const restore = () => setAllTasks(prev => {
+      if (prev.some(t => t.id === task.id)) return prev
+      const next = [...prev]
+      next.splice(index < 0 ? next.length : Math.min(index, next.length), 0, task)
+      return next
+    })
+
+    const timer = setTimeout(async () => {
+      pendingDeletes.current.delete(task.id)
+      try { await deleteTask(task.id) }
+      catch { restore(); showToast('Failed to delete task') }
+    }, 5000)
+    pendingDeletes.current.set(task.id, { timer, task, index })
+
+    showToast('Task deleted', {
+      actionLabel: 'Undo',
+      duration: 5000,
+      onAction: () => {
+        const pending = pendingDeletes.current.get(task.id)
+        if (!pending) return // already sent
+        clearTimeout(pending.timer)
+        pendingDeletes.current.delete(task.id)
+        restore()
+      },
+    })
   }
 
   async function handleNotesChange(recordId, notes) {
@@ -1340,6 +1505,16 @@ export default function Tasks() {
           <p className="text-sm text-slate-500 mb-3 mt-1">
             {openCount} open
             {overdueCount > 0 && <span className="text-red-500"> · {overdueCount} overdue</span>}
+            {overdueOpenTasks.length > 0 && (
+              <button
+                onClick={openCatchUp}
+                className={`ml-2 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-red-200 text-red-600 bg-white hover:border-red-400 hover:bg-red-50 align-middle ${
+                  !isSearching && desktopView === 'list' ? 'md:hidden' : ''
+                }`}
+              >
+                Catch up
+              </button>
+            )}
           </p>
 
           {/* Filter chips */}
@@ -1499,6 +1674,7 @@ export default function Tasks() {
                 onStatusChange={handleStatusChange}
                 onStarToggle={handleStarToggle}
                 onAdd={() => setShowAdd(true)}
+                onCatchUp={openCatchUp}
               />
             </div>
           )}
@@ -1541,7 +1717,16 @@ export default function Tasks() {
           currentUserId={userId}
         />
       )}
-      {toast && <Toast message={toast} onDone={() => setToast(null)} />}
+      {catchUpIds && (
+        <TaskCatchUp
+          queueIds={catchUpIds}
+          tasksById={tasksById}
+          onAction={handleCatchUpAction}
+          onMoveAllToday={handleMoveAllToday}
+          onClose={() => setCatchUpIds(null)}
+        />
+      )}
+      {toast && <Toast key={toast.id} toast={toast} onDone={clearToast} />}
       {drawerTask && (
         <TaskDrawer
           task={drawerTask}

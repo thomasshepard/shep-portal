@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { fetchTaskById, updateTask, deleteTask, FIELDS } from '../lib/tasks'
@@ -13,6 +13,17 @@ export default function TaskDetail() {
   const [task,    setTask]    = useState(null)
   const [loading, setLoading] = useState(true)
   const [toast,   setToast]   = useState(null)
+  const [deleting, setDeleting] = useState(false) // waiting out the Undo window
+  const deleteTimer = useRef(null)
+  const deleteId    = useRef(null)
+
+  // Leaving the page during the Undo window still deletes
+  useEffect(() => () => {
+    if (deleteTimer.current) {
+      clearTimeout(deleteTimer.current)
+      deleteTask(deleteId.current).catch(err => console.error('[TaskDetail] delete on leave failed:', err))
+    }
+  }, [])
 
   useEffect(() => {
     if (!taskId) return
@@ -28,13 +39,27 @@ export default function TaskDetail() {
     catch { setToast('Failed to save') }
   }
 
-  async function handleDelete(t) {
-    try {
-      await deleteTask(t.id)
-      navigate('/tasks')
-    } catch {
-      setToast('Failed to delete')
-    }
+  // Delete waits 5 seconds behind an Undo before it reaches Airtable.
+  function handleDelete(t) {
+    if (deleteTimer.current) return
+    setDeleting(true)
+    deleteId.current = t.id
+    deleteTimer.current = setTimeout(async () => {
+      deleteTimer.current = null
+      try {
+        await deleteTask(t.id)
+        navigate('/tasks')
+      } catch {
+        setDeleting(false)
+        showToast('Failed to delete')
+      }
+    }, 5000)
+  }
+
+  function undoDelete() {
+    clearTimeout(deleteTimer.current)
+    deleteTimer.current = null
+    setDeleting(false)
   }
 
   function showToast(msg) {
@@ -68,7 +93,13 @@ export default function TaskDetail() {
           {toast}
         </div>
       )}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden" style={{ minHeight: '60vh' }}>
+      {deleting && (
+        <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-800 text-white text-sm pl-4 pr-2 py-2 rounded-full shadow-lg flex items-center gap-3 whitespace-nowrap">
+          <span>Task deleted</span>
+          <button onClick={undoDelete} className="text-amber-300 font-semibold px-2 py-0.5 rounded-full hover:bg-white/10">Undo</button>
+        </div>
+      )}
+      <div className={`bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden transition-opacity ${deleting ? 'opacity-40 pointer-events-none' : ''}`} style={{ minHeight: '60vh' }}>
         <TaskDetailView
           task={task}
           onUpdate={handleUpdate}
