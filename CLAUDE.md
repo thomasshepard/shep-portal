@@ -350,4 +350,5 @@ Push to `main` triggers GitHub Actions (`.github/workflows/deploy.yml`) to build
 - Order rule: Airtable draft row (Status `draft`, Run Key `{scheduleRowId}:{dueDate}`) created before any Stripe call; idempotency key `rent-{runKey}` on Stripe create
 - Webhook ignores any Stripe invoice without the rent metadata
 - Tests run with `node --test tests/` (no npm script)
+- End-to-end scenarios (send, pay, fail, refund, dispute, routing, signatures) with a fake Stripe and Airtable: `tests/rentScenarios.test.mjs` + `tests/support/rentHarness.mjs`. Phase 2 cases are `todo` tests. Test plan and the hand-run test-mode steps: `docs/rent-invoicing-test-plan.md`
 - Rent tab is admin only
