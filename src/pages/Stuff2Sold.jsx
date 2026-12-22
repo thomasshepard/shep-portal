@@ -5,8 +5,9 @@ import { Package, Link2, ExternalLink, RefreshCw, Search, Check, X, ArrowUp, Arr
 import {
   ITEM, CONSIGNOR, PAYOUT, REQUEST, PAYOUT_METHODS, STATUSES, ACTIVE_STATUSES, STATUS_BADGE,
   str, num, arr, money, shortDate, daysUntil, itemTitle, thumbUrl,
-  fetchOperatorData, updateConsignorPayout, acceptPriceRequest, declinePriceRequest,
+  fetchOperatorData, markItemSold, updateConsignorPayout, acceptPriceRequest, declinePriceRequest,
 } from '../lib/stuff2sold'
+import { validateSale, saleDefaults, localToday } from '../lib/stuff2soldSale'
 
 const SIGNOFF = [
   { key: 'attention', label: 'Needs attention' },
@@ -32,7 +33,60 @@ function Thumb({ src }) {
   return <img src={src} alt="" loading="lazy" className="w-16 h-16 rounded-lg object-cover shrink-0 bg-slate-100" />
 }
 
-function ItemCard({ item, ownerName }) {
+function SaleForm({ item, onSaved, onCancel }) {
+  const f = item.fields
+  const start = saleDefaults({ soldPrice: num(f[ITEM.SOLD_PRICE]), soldDate: str(f[ITEM.SOLD_DATE]).slice(0, 10), listPrice: num(f[ITEM.LIST_PRICE]) })
+  const [price, setPrice] = useState(start.price)
+  const [date, setDate] = useState(start.date)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const save = async (e) => {
+    e.preventDefault()
+    const v = validateSale({ price, date })
+    if (!v.ok) { setError(v.error); return }
+    setSaving(true)
+    setError('')
+    try {
+      const record = await markItemSold(item.id, v)
+      toast.success('Sale saved')
+      onSaved(record)
+    } catch (err) {
+      setError(err.message || 'Could not save the sale')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-end gap-2">
+      <label className="text-xs text-slate-500">
+        Sold for
+        <input
+          type="text" inputMode="decimal" value={price} onChange={e => setPrice(e.target.value)} placeholder="$"
+          className="block w-24 mt-0.5 px-2 py-1.5 border border-slate-300 rounded-lg text-sm text-slate-900"
+        />
+      </label>
+      <label className="text-xs text-slate-500">
+        Date
+        <input
+          type="date" value={date} max={localToday()} onChange={e => setDate(e.target.value)}
+          className="block mt-0.5 px-2 py-1.5 border border-slate-300 rounded-lg text-sm text-slate-900"
+        />
+      </label>
+      <button type="submit" disabled={saving} className="px-3 py-1.5 rounded-lg bg-green-600 text-white text-sm font-medium disabled:opacity-50">
+        {saving ? 'Saving…' : 'Save sale'}
+      </button>
+      <button type="button" disabled={saving} onClick={onCancel} className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-sm">
+        Cancel
+      </button>
+      {error && <p className="w-full text-xs text-red-600">{error}</p>}
+    </form>
+  )
+}
+
+function ItemCard({ item, ownerName, onSaleSaved }) {
+  const [selling, setSelling] = useState(false)
   const f = item.fields
   const status = str(f[ITEM.STATUS]) || 'Intake'
   const sold = status === 'Sold' || status === 'Paid out'
@@ -80,7 +134,18 @@ function ItemCard({ item, ownerName }) {
               Listing <ExternalLink size={12} />
             </a>
           )}
+          {ACTIVE_STATUSES.includes(status) && !selling && (
+            <button type="button" onClick={() => setSelling(true)} className="px-2.5 py-1 rounded-lg bg-green-600 text-white text-xs font-medium">
+              Mark sold
+            </button>
+          )}
+          {status === 'Sold' && !selling && (
+            <button type="button" onClick={() => setSelling(true)} className="text-xs text-blue-600">Edit sale</button>
+          )}
         </div>
+        {selling && (
+          <SaleForm item={item} onCancel={() => setSelling(false)} onSaved={(rec) => { setSelling(false); onSaleSaved?.(rec) }} />
+        )}
       </div>
     </div>
   )
@@ -265,6 +330,14 @@ export default function Stuff2Sold() {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  // Merge the saved record, then refetch quietly (no loading flash).
+  const onSaleSaved = useCallback(async (record) => {
+    if (record?.id) {
+      setData(d => ({ ...d, items: d.items.map(i => (i.id === record.id ? { ...i, fields: { ...i.fields, ...record.fields } } : i)) }))
+    }
+    try { setData(await fetchOperatorData()) } catch { /* keep the merged copy */ }
+  }, [])
 
   const ownerNames = useMemo(
     () => Object.fromEntries(data.consignors.map(c => [c.id, str(c.fields[CONSIGNOR.NAME])])),
@@ -479,7 +552,7 @@ export default function Stuff2Sold() {
                       {active.length === 0 ? 'No items in hand right now.' : signoff === 'approved' ? 'Nothing approved yet.' : 'Nothing needs attention.'}
                     </p>
                   )}
-                  {shown.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
+                  {shown.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} onSaleSaved={onSaleSaved} />)}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -501,7 +574,7 @@ export default function Stuff2Sold() {
                   </div>
                   <div className="space-y-2">
                     {allItems.length === 0 && <p className="text-slate-500 text-sm">No items match.</p>}
-                    {allItems.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
+                    {allItems.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} onSaleSaved={onSaleSaved} />)}
                   </div>
                 </div>
               )}
@@ -539,7 +612,7 @@ export default function Stuff2Sold() {
               )}
               <div className="space-y-2">
                 {payoutsDue.length === 0 && <p className="text-slate-500 text-sm">Nothing owed. Every sold item is paid out.</p>}
-                {payoutsDue.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} />)}
+                {payoutsDue.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} onSaleSaved={onSaleSaved} />)}
               </div>
 
               <div className="pt-2 space-y-2">

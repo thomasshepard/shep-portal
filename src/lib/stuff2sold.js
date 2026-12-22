@@ -170,6 +170,15 @@ export async function fetchOperatorData() {
   return { items, consignors, payouts, requests }
 }
 
+/** Mark an item sold. Cut, owner payout and payout due are Airtable formulas. */
+export function markItemSold(itemId, { price, date }) {
+  return patch(TABLES.ITEMS, itemId, {
+    [ITEM.STATUS]: 'Sold',
+    [ITEM.SOLD_PRICE]: price,
+    [ITEM.SOLD_DATE]: date,
+  })
+}
+
 export function updateConsignorPayout(consignorId, { method, handle }) {
   return patch(TABLES.CONSIGNORS, consignorId, {
     [CONSIGNOR.METHOD]: method || null,
