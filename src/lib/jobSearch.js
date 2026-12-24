@@ -3,6 +3,9 @@
 // Airtable formulas need field names, so the filters use {Profile}, {Pipeline Stage}, {Applied On}.
 
 import { airtableFetch } from './airtable.js'
+import { centralToday, shiftDate } from './centralDate.js'
+
+export { centralToday, shiftDate }
 
 export const JOB_SEARCH_BASE_ID = 'appTKrK6g1IeVFEm0'
 export const JOB_POSTINGS_TABLE = 'tblNWytpOLiDYdboT'
@@ -47,18 +50,6 @@ export const LIVE_BADGE = {
 
 const URL_BASE = `https://api.airtable.com/v0/${JOB_SEARCH_BASE_ID}/${JOB_POSTINGS_TABLE}`
 const PROFILE = '{Profile} = "Thomas"'
-
-/** Today's date in America/Chicago as YYYY-MM-DD. */
-export function centralToday(date = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
-}
-
-/** A YYYY-MM-DD date moved by `days`. */
-export function shiftDate(ymd, days) {
-  const d = new Date(`${ymd}T12:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString().slice(0, 10)
-}
 
 export const FILTERS = {
   needsReview: () => `AND(${PROFILE}, OR({Pipeline Stage} = "Needs review", {Pipeline Stage} = "Approved"))`,

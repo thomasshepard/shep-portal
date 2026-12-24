@@ -37,6 +37,7 @@ import NotificationSettings from './pages/NotificationSettings'
 import DigestGuide from './pages/DigestGuide'
 import Tasks from './pages/Tasks'
 import TaskDetail from './pages/TaskDetail'
+import Progress from './pages/Progress'
 import Messages from './pages/Messages'
 import Recipes from './pages/Recipes'
 import Triage from './pages/Triage'
@@ -121,6 +122,7 @@ export default function App() {
             <Route path="tasks" element={<PermRoute permission="can_view_tasks"><Tasks /></PermRoute>} />
             <Route path="tasks/:taskId" element={<PermRoute permission="can_view_tasks"><Tasks /></PermRoute>} />
             <Route path="tasks/:taskId/full" element={<PermRoute permission="can_view_tasks"><TaskDetail /></PermRoute>} />
+            <Route path="progress" element={<AdminRoute><ErrorBoundary><Progress /></ErrorBoundary></AdminRoute>} />
             <Route path="messages" element={<ProtectedRoute><Messages /></ProtectedRoute>} />
             <Route path="messages/:channelId" element={<ProtectedRoute><Messages /></ProtectedRoute>} />
             <Route path="recipes" element={<PermRoute permission="can_view_recipes"><Recipes /></PermRoute>} />

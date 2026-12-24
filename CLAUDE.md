@@ -114,6 +114,7 @@ Properties has a parallel visibility layer for the same reason: non-admin users 
 | `/tasks` | Tasks | ProtectedRoute | Personal task manager (all authenticated users) |
 | `/tasks/:taskId` | Tasks | ProtectedRoute | Task list with a task opened inline |
 | `/tasks/:taskId/full` | TaskDetail | ProtectedRoute | Full-page single task view |
+| `/progress` | Progress | AdminRoute | Daily progress: next steps, streak, daily work per goal, results |
 | `/recipes` | Recipes | ProtectedRoute | Household recipe box (Airtable-backed) |
 | `/triage` | Triage | PermRoute(can_view_triage) | Cross-module "what's overdue/stale" queue (properties, LLCs, chickens, tasks) |
 | `/triage/setup` | TriageSetup | AdminRoute | Configure triage rules |
@@ -297,6 +298,17 @@ Frontend: `src/components/ProjectsPanel.jsx` (list + create, plus the Projects/S
 - **Sold handling** — Sold assets are excluded from the default `/fleet` view (mirrors the "Show archived" pattern already used in `SubcontractorsPanel.jsx`); a "Show sold (N)" checkbox in the filter panel brings them back, and selecting `Status = Sold` directly always shows them regardless of the toggle. `Sold Date` + `Sale Price` are separate Equipment fields (Sale Price should be **total consideration**, not just cash — a trade where a repair bill got forgiven as part of the deal still counts). `Realized Gain/Loss` (`Sale Price − Total Invested`) is a same-record Airtable formula, the realized counterpart to the unrealized `Est. Equity`.
 - "Needs attention" panel (missing `Purchase Price`/`Purchase Date`, stale market value, money-pit assets, fleet-wide Overdue/Due Soon maintenance) is derived client-side, mirrors the Insurance page's `issues` pattern. Deliberately kept inside the Fleet module's own panel rather than the global Dashboard's Action Items — the Dashboard only gets one summary line on its existing Fleet widget, by design.
 - **Operating the module without the UI**: see **[.claude/skills/fleet-ops/SKILL.md](.claude/skills/fleet-ops/SKILL.md)** — full schema + MCP recipes.
+
+### Daily Progress
+
+`/progress` (`src/pages/Progress.jsx`, admin only) and the progress card at the top of the Dashboard (`src/components/DashboardProgressCard.jsx`) show one next step per goal, how many days in a row a goal moved, the daily work behind each goal, and the results.
+
+- **One set of rules**: everything that decides a number is a pure function in `src/lib/progressMath.js` (tests in `tests/progressMath.test.mjs`). Reads and writes are in `src/lib/progress.js`. `src/hooks/useProgress.js` is the single store both screens use, so they can't disagree. Don't compute a count inside a component.
+- **Airtable**: `Progress Log`, `Next Steps` and `Progress Goals` in the Tasks base (`appYVLCn1NVLevdry`). That base is open to people with task access, so `_shared/recordFilters.ts` refuses these three tables to everyone but admins. A new table for this page has to be added there too.
+- **Each source fails alone**: a failed read shows "Couldn't read" with the last good time. Missing is not zero, so use "No record yet" when nothing was ever logged.
+- **Call recordings**: ask only for the four fields in `CALL` (`src/lib/progress.js`). The table also holds transcripts and summaries that can carry card and account details. Sorting a call writes to Progress Log with key `call:{Recorded At}`, never to the recordings table.
+- **Dates** are Central days (`src/lib/centralDate.js`). Weeks start Monday. Sundays never add to or break the streak.
+- **Public repo**: no real rents, cash or people's names in this module's code or tests. The names on the venture buttons are read from the `Who` choices in Airtable.
 
 ### Tenant Log
 
