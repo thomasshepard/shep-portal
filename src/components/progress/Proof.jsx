@@ -9,7 +9,7 @@ const money = (n, cents = false) => n.toLocaleString('en-US', { style: 'currency
 const Loading = () => <p className="text-sm text-slate-500">Loading…</p>
 const Big = ({ children, note }) => (
   <p className="flex flex-wrap items-baseline gap-x-2">
-    <span className="text-4xl font-bold tracking-tight text-slate-900">{children}</span>{' '}
+    <span className="whitespace-nowrap text-4xl font-bold tracking-tight text-slate-900">{children}</span>{' '}
     <span className="text-sm text-slate-500">{note}</span>
   </p>
 )
