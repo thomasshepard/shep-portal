@@ -9,7 +9,7 @@ export default function ScoreHeader({ progress, compact = false }) {
     <div className="space-y-3">
       {stepsReady ? (
         <p className="flex items-end gap-3 text-slate-900">
-          <span className={`${compact ? 'text-4xl' : 'text-6xl'} font-bold leading-none tabular-nums`}>{score.done}</span>
+          <span className={`${compact ? 'text-4xl' : 'text-6xl'} font-bold leading-none tabular-nums`}>{score.done}</span>{' '}
           <span className={`${compact ? 'text-sm' : 'text-lg'} font-semibold leading-tight`}>
             {score.total ? `of ${score.total}` : 'No'} most important next step{score.total === 1 ? '' : 's'} {score.total ? 'done today' : 'set yet'}
           </span>

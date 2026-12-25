@@ -114,7 +114,7 @@ export default function DailyWork({ progress }) {
         <button type="button" aria-pressed={yesterday} className={choice(yesterday)} onClick={() => setYesterday(true)}>For yesterday</button>
       </div>
       {yesterday && <p className="mt-2 text-sm text-slate-700">Your taps count for {dayLabel(date)}.</p>}
-      <div className="mt-3 grid items-start gap-4 md:grid-cols-2">
+      <div className="mt-3 grid grid-cols-1 items-start gap-4 md:grid-cols-2">
         {GOAL_CARDS.map((goal) => (
           <div key={goal.key} className={`${card} space-y-3`}>
             <div>

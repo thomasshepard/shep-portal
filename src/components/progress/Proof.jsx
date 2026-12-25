@@ -8,7 +8,10 @@ const card = 'bg-white rounded-xl border border-slate-100 shadow-sm p-4 space-y-
 const money = (n, cents = false) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 })
 const Loading = () => <p className="text-sm text-slate-500">Loading…</p>
 const Big = ({ children, note }) => (
-  <p className="text-4xl font-bold leading-tight tracking-tight text-slate-900">{children} <span className="text-sm font-normal tracking-normal text-slate-500">{note}</span></p>
+  <p className="flex flex-wrap items-baseline gap-x-2">
+    <span className="text-4xl font-bold tracking-tight text-slate-900">{children}</span>{' '}
+    <span className="text-sm text-slate-500">{note}</span>
+  </p>
 )
 
 function Houses({ progress }) {
@@ -66,8 +69,8 @@ function Cash({ progress }) {
         <thead>
           <tr className="text-left text-slate-500">
             <th className="py-1 font-normal"><span className="sr-only">Business</span></th>
-            <th className="py-1 text-right font-normal">{monthName(lastMonth)}</th>
-            <th className="py-1 text-right font-normal">{monthName(month)}</th>
+            <th className="py-1 pl-3 text-right font-normal">{monthName(lastMonth)}</th>
+            <th className="py-1 pl-3 text-right font-normal">{monthName(month)}</th>
           </tr>
         </thead>
         <tbody>
@@ -80,8 +83,8 @@ function Cash({ progress }) {
                 </td>
               ) : (
                 <>
-                  <td className="py-2 text-right tabular-nums">{money(monthTotal(r.source.data, lastMonth), true)}</td>
-                  <td className="py-2 text-right tabular-nums">{money(monthTotal(r.source.data, month), true)}</td>
+                  <td className="py-2 pl-3 text-right tabular-nums">{money(monthTotal(r.source.data, lastMonth), true)}</td>
+                  <td className="py-2 pl-3 text-right tabular-nums">{money(monthTotal(r.source.data, month), true)}</td>
                 </>
               )}
             </tr>
@@ -105,7 +108,7 @@ export default function Proof({ progress }) {
   const logged = (fn) => (log ? fn() : all.log?.status === 'error' ? null : <Loading />)
 
   return (
-    <div className="mt-3 grid items-start gap-4 md:grid-cols-2">
+    <div className="mt-3 grid grid-cols-1 items-start gap-4 md:grid-cols-2">
       <div className={card}><h3 className="font-semibold text-slate-900">Houses rented</h3><Houses progress={progress} /></div>
       <div className={card}><h3 className="font-semibold text-slate-900">Cash in</h3><Cash progress={progress} /></div>
 

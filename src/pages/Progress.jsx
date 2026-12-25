@@ -50,7 +50,7 @@ export default function Progress() {
         <ScoreHeader progress={progress} />
       </header>
 
-      <div className="grid items-start gap-8 md:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-8 md:grid-cols-2">
         <Section title="Your one next step for each goal" sub="Small enough to do now. Tick it, then name the next one.">
           <div className={card}>
             <SourceNote source={all.steps} onRetry={retry} />
