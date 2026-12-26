@@ -19,8 +19,8 @@
 // Record-level rules (_shared/recordFilters.ts): inside an allowed base, Tasks,
 // Documents and owner-scoped Property Management data are narrowed to what the
 // caller's pages already show. They log "record-filter log-only: would ..." until the
-// AIRTABLE_RECORD_FILTER_ENFORCE secret is "true". Call Recordings is admin only,
-// always enforced.
+// AIRTABLE_RECORD_FILTER_ENFORCE secret is "true". Call Recordings and the three
+// Progress tables in the Tasks base are admin only, always enforced.
 import { requireUser, AuthError } from '../_shared/auth.ts'
 import {
   PM_BASE_ID, ruleKind, neededFields, recordAllowed, filterRecords, computePmScope, writeAllowed,
@@ -53,6 +53,8 @@ const BASE_RULES: Record<string, BaseRule> = {
   // Consignors' own data. Owners see their items only through the
   // stuff2sold-consignor function, never through this proxy.
   appWI1eTJsaNLu5EY: { name: 'Stuff2Sold',             any: [], enforced: true },
+  // Read by the admin-only Progress page (underwriting dates).
+  appNhRIZ8jYPp1Cpr: { name: 'FSBO',                   any: [], enforced: true },
 }
 
 function capabilities(p: any): Set<string> {
@@ -300,7 +302,7 @@ Deno.serve(async (req) => {
     let pm: PmScope | undefined
     let upstreamQuery: unknown = query
 
-    if (kind === 'calls') {
+    if (kind === 'calls' || kind === 'progress') {
       return json({ error: 'Not authorized' }, 403) // admin only, always enforced
     }
     if (kind) {

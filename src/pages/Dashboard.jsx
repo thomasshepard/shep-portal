@@ -6,6 +6,8 @@ import { fetchRentInvoicePayments } from '../lib/rentPayments'
 import { FLEET_BASE_ID, EQUIPMENT_TABLE, MAINT_TABLE, maintenanceUrgency } from '../lib/fleet'
 import { createTask } from '../lib/tasks'
 import { useAuth } from '../hooks/useAuth'
+import ErrorBoundary from '../components/ErrorBoundary'
+import DashboardProgressCard from '../components/DashboardProgressCard'
 import toast from 'react-hot-toast'
 import {
   Building2, FileText, Egg, Tag, ListTodo, ChefHat, Wrench, FolderOpen, MapPin,
@@ -417,6 +419,13 @@ export default function Dashboard() {
         </h1>
         <p className="text-gray-500 mt-1 text-sm">Here's what's going on.</p>
       </div>
+
+      {/* ── Progress (admin only; other roles mount nothing, so no reads) ──── */}
+      {isAdmin && (
+        <ErrorBoundary fallback={<div className="bg-white rounded-xl border border-gray-200 p-5 text-sm text-gray-500">Couldn&apos;t read your progress.</div>}>
+          <DashboardProgressCard ready={!(actionItemsLoading || hcLoading || fleetLoading || activityLoading)} />
+        </ErrorBoundary>
+      )}
 
       {/* ── Quick Actions ──────────────────────────────────────────────────── */}
       {(isAdmin || isVA) && (

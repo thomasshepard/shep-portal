@@ -17,6 +17,9 @@ export default class ErrorBoundary extends Component {
 
   render() {
     if (this.state.hasError) {
+      // A small widget can pass its own fallback instead of the full crash screen.
+      if (this.props.fallback !== undefined) return this.props.fallback
+
       const message = this.state.error?.message || 'Unknown error'
       const stack = this.state.error?.stack || ''
       const componentStack = this.state.info?.componentStack || ''

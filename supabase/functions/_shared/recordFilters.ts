@@ -11,6 +11,7 @@
 //                properties whose Owner matches, and everything hanging off them
 //                (Properties.jsx computes the same set client-side).
 //   - Call Recordings: admin only.
+//   - Progress Log, Next Steps, Progress Goals (Tasks base): admin only.
 // Admins are never restricted. Pure functions, no network, so they can be tested offline.
 
 export interface FilterProfile {
@@ -24,7 +25,7 @@ export interface AtRecord { id?: string; fields?: Record<string, unknown> }
 export interface TableRef { id: string; name: string }
 export interface PmScope { props: Set<string>; units: Set<string>; projects: Set<string> }
 export interface Decision { ok: boolean; reason?: string; unscoped?: boolean }
-export type RuleKind = 'tasks' | 'docs' | 'calls' | 'pm'
+export type RuleKind = 'tasks' | 'docs' | 'calls' | 'progress' | 'pm'
 
 export const TASKS_BASE_ID = 'appYVLCn1NVLevdry'
 export const DOCS_BASE_ID = 'app9ZYxynGul6hYZU'
@@ -32,6 +33,9 @@ export const PM_BASE_ID = 'appeuX9BHNgVXxdYZ'
 
 const TASKS_TABLE_ID = 'tbl3Di18kSLwEj1vN'
 const CALLS_TABLE_ID = 'tblrdz9zXHptZvrhE'
+// The Tasks base is open to people with task access, so these are refused by table.
+const PROGRESS_TABLE_IDS = new Set(['tblFVuPmkRhSHaz3p', 'tbl8MmmWebcHQfwj3', 'tblMe9Ym0G1UKJuag'])
+const PROGRESS_TABLE_NAMES = new Set(['progress log', 'next steps', 'progress goals'])
 
 // Field keys: [name, id]. Airtable keys fields by name unless returnFieldsByFieldId is set.
 const TASK_USER: [string, string] = ['User ID', 'fldTjTxZgy6RZHyaf']
@@ -90,6 +94,7 @@ function docTags(fields: Record<string, unknown> | undefined): string[] {
 /** Which rule applies to this caller + table, or null when unrestricted. */
 export function ruleKind(baseId: string, t: TableRef, profile: FilterProfile): RuleKind | null {
   if (profile.role === 'admin') return null
+  if (baseId === TASKS_BASE_ID && (PROGRESS_TABLE_IDS.has(t.id) || PROGRESS_TABLE_NAMES.has(t.name.trim().toLowerCase()))) return 'progress'
   if (baseId === TASKS_BASE_ID && (t.id === TASKS_TABLE_ID || t.name === 'Tasks')) return 'tasks'
   if (baseId === DOCS_BASE_ID) {
     if (t.id === CALLS_TABLE_ID || t.name === 'Call Recordings') return 'calls'
@@ -105,6 +110,7 @@ export function neededFields(kind: RuleKind, t: TableRef): Array<[string, string
     case 'tasks': return [TASK_USER, TASK_WS]
     case 'docs': return [DOC_TAGS]
     case 'calls': return []
+    case 'progress': return []
     case 'pm':
       if (t.name === 'Property') return [PM_OWNER]
       if (t.name === 'Rental Units') return [PM_UNIT_PROPERTY]
@@ -122,6 +128,9 @@ export function recordAllowed(
   switch (kind) {
     case 'calls':
       return { ok: false, reason: 'call recordings are admin only' }
+
+    case 'progress':
+      return { ok: false, reason: 'progress tables are admin only' }
 
     case 'tasks': {
       if (str(pick(f, TASK_USER)) === profile.id) return { ok: true }
