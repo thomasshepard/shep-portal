@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Plus, ChevronLeft, ChevronDown, Star, Trash2, ExternalLink, Copy, Check, Search, X, Maximize2, Mail } from 'lucide-react'
+import { Plus, ChevronLeft, ChevronDown, Star, Trash2, ExternalLink, Copy, Check, Search, X, Maximize2, Mail, Bot, Calendar, Tag, AtSign } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { supabase } from '../lib/supabase'
-import { fetchTasks, fetchTaskById, createTask, updateTask, updateTasksBatch, deleteTask, dismissLinkedNotification, FIELDS } from '../lib/tasks'
-import { localYmd, nextWeekYmd, daysUntil, overdueTier } from '../lib/taskDates'
+import { fetchTasks, fetchTaskById, createTask, updateTask, updateTasksBatch, deleteTask, reassignTask, dismissLinkedNotification, FIELDS } from '../lib/tasks'
+import { localYmd, addDaysYmd, nextWeekYmd, daysUntil, overdueTier } from '../lib/taskDates'
+import { parseQuickAdd, initials, isAgentProfile } from '../lib/taskText'
 import { notify } from '../lib/notifications'
 import { resolveActionUrl } from '../lib/actionUrl'
 import TaskDrawer from '../components/TaskDrawer'
@@ -210,26 +211,64 @@ function Toast({ toast, onDone }) {
   )
 }
 
+// ── Smart quick add preview ───────────────────────────────────────────────────
+// Shows what "Pick up lumber tomorrow #Properties @Tony" will turn into.
+const QUICK_CATEGORIES = MODULES.filter(m => m !== 'All')
+
+function QuickAddPreview({ parsed, className = '' }) {
+  if (!parsed || (!parsed.dueDate && !parsed.module && !parsed.assigneeId)) return null
+  return (
+    <div className={`flex flex-wrap items-center gap-1.5 text-[11px] ${className}`}>
+      {parsed.dueDate && (
+        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">
+          <Calendar size={10} /> {parsed.dueLabel}
+        </span>
+      )}
+      {parsed.module && (
+        <span className={`flex items-center gap-1 px-2 py-0.5 rounded-full ${MODULE_PILL_BG[parsed.module] || MODULE_PILL_BG['Manual']}`}>
+          <Tag size={10} /> {parsed.module}
+        </span>
+      )}
+      {parsed.assigneeId && (
+        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
+          <AtSign size={10} /> {parsed.assigneeName}
+        </span>
+      )}
+    </div>
+  )
+}
+
 // ── AddTaskDialog ─────────────────────────────────────────────────────────────
-function AddTaskDialog({ onClose, onAdd, otherUsers = [], currentUserId }) {
+// The title takes the same shortcuts as Quick add (today, tomorrow, next week, #Category,
+// @Person for admins). Anything picked with the buttons below wins over the typed shortcut.
+function AddTaskDialog({ onClose, onAdd, otherUsers = [], parseOpts }) {
   const [title,          setTitle]          = useState('')
   const [dueDate,        setDueDate]        = useState('')
-  const [assignUserId,   setAssignUserId]   = useState(null) // null = assign to self
+  const [assignUserId,   setAssignUserId]   = useState(undefined) // undefined = not picked, null = me
   const [saving,         setSaving]         = useState(false)
   const titleRef = useRef(null)
 
   useEffect(() => { titleRef.current?.focus() }, [])
 
   function setPreset(days) {
-    const d = new Date(); d.setDate(d.getDate() + days)
-    setDueDate(d.toISOString().slice(0, 10))
+    setDueDate(addDaysYmd(localYmd(), days))
   }
+
+  const parsed = parseQuickAdd(title, parseOpts)
+  const effectiveAssignee = assignUserId !== undefined ? assignUserId : parsed.assigneeId
+  const assigningOther    = !!effectiveAssignee && effectiveAssignee !== parseOpts?.meId
 
   async function handleSubmit(e) {
     e.preventDefault()
     if (!title.trim() || saving) return
+    const finalTitle = parsed.title || title.trim()
     setSaving(true)
-    await onAdd({ title: title.trim(), dueDate: dueDate || undefined, assignUserId })
+    await onAdd({
+      title: finalTitle,
+      dueDate: dueDate || parsed.dueDate || undefined,
+      assignUserId: effectiveAssignee,
+      module: parsed.module || undefined,
+    })
     setSaving(false)
     onClose()
   }
@@ -248,10 +287,11 @@ function AddTaskDialog({ onClose, onAdd, otherUsers = [], currentUserId }) {
             ref={titleRef}
             value={title}
             onChange={e => setTitle(e.target.value)}
-            placeholder="Task title"
+            placeholder="Pick up lumber tomorrow #Properties"
             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400"
             onKeyDown={e => e.key === 'Enter' && handleSubmit(e)}
           />
+          <QuickAddPreview parsed={parsed} className="-mt-1" />
           <div>
             <label className="text-xs text-slate-500 block mb-1.5">Due date (optional)</label>
             {/* Presets */}
@@ -262,7 +302,7 @@ function AddTaskDialog({ onClose, onAdd, otherUsers = [], currentUserId }) {
                   type="button"
                   onClick={() => setPreset(days)}
                   className={`flex-1 text-xs font-medium px-2 py-1.5 rounded-lg border transition-colors ${
-                    dueDate === new Date(new Date().setDate(new Date().getDate() + days)).toISOString().slice(0,10)
+                    (dueDate || parsed.dueDate) === addDaysYmd(localYmd(), days)
                       ? 'bg-slate-800 text-white border-slate-800'
                       : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'
                   }`}
@@ -287,7 +327,7 @@ function AddTaskDialog({ onClose, onAdd, otherUsers = [], currentUserId }) {
                   type="button"
                   onClick={() => setAssignUserId(null)}
                   className={`text-xs font-medium px-2.5 py-1 rounded-full border transition-colors ${
-                    assignUserId === null
+                    !assigningOther
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'
                   }`}
@@ -300,7 +340,7 @@ function AddTaskDialog({ onClose, onAdd, otherUsers = [], currentUserId }) {
                     type="button"
                     onClick={() => setAssignUserId(u.id)}
                     className={`text-xs font-medium px-2.5 py-1 rounded-full border transition-colors ${
-                      assignUserId === u.id
+                      effectiveAssignee === u.id
                         ? 'bg-slate-900 text-white border-slate-900'
                         : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'
                     }`}
@@ -316,7 +356,7 @@ function AddTaskDialog({ onClose, onAdd, otherUsers = [], currentUserId }) {
             disabled={!title.trim() || saving}
             className="w-full bg-slate-900 text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-40"
           >
-            {saving ? 'Adding…' : assignUserId ? 'Add & Assign' : 'Add Task'}
+            {saving ? 'Adding…' : assigningOther ? 'Add & Assign' : 'Add Task'}
           </button>
         </form>
       </div>
@@ -622,7 +662,7 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
           )}
 
           <div>
-            <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">Notes</label>
+            <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">Notes and updates</label>
             <textarea
               value={localNotes}
               onChange={e => setLocalNotes(e.target.value)}
@@ -1042,7 +1082,7 @@ export default function Tasks() {
     if (!isAdmin || !userId) return
     supabase
       .from('profiles')
-      .select('id, full_name')
+      .select('id, full_name, email')
       .eq('can_view_tasks', true)
       .neq('id', userId)
       .order('full_name')
@@ -1300,7 +1340,39 @@ export default function Tasks() {
     catch { loadTasks(); showToast('Failed to save description') }
   }
 
-  async function handleAdd({ title, dueDate, assignUserId }) {
+  // People the current user can assign to (admins only) and the quick-add parse options
+  const myName    = session?.user?.user_metadata?.full_name || 'Me'
+  const assignees = isAdmin && userId ? [{ id: userId, full_name: myName }, ...otherUsers] : []
+  const parseOpts = {
+    today:      localYmd(),
+    categories: QUICK_CATEGORIES,
+    people:     isAdmin ? otherUsers.map(u => ({ id: u.id, name: u.full_name || '' })) : [],
+    meId:       userId,
+  }
+  const quickParsed = quickTitle.trim() ? parseQuickAdd(quickTitle, parseOpts) : null
+
+  async function handleReassign(task, newUserId) {
+    const oldUserId = safeStr(task.fields[FIELDS.USER_ID])
+    if (!newUserId || newUserId === oldUserId) return
+    const name = newUserId === userId ? 'you' : (otherUsers.find(u => u.id === newUserId)?.full_name || 'them')
+    if (newUserId !== viewingUserId) {
+      // It leaves this list: close the drawer and drop it from view
+      setAllTasks(prev => prev.filter(t => t.id !== task.id))
+      if (taskId === task.id) navigate('/tasks')
+    } else {
+      setAllTasks(prev => prev.map(t => t.id === task.id ? { ...t, fields: { ...t.fields, [FIELDS.USER_ID]: newUserId } } : t))
+    }
+    try {
+      await reassignTask(task.id, newUserId)
+      showToast(`Assigned to ${name}`)
+    } catch (err) {
+      console.error('[Tasks] reassign failed:', err)
+      loadTasks()
+      showToast('Failed to reassign')
+    }
+  }
+
+  async function handleAdd({ title, dueDate, assignUserId, module }) {
     const targetUserId = assignUserId || viewingUserId
     const isAssigning  = targetUserId && targetUserId !== userId
     const byName       = session?.user?.user_metadata?.full_name || session?.user?.email || 'Admin'
@@ -1308,7 +1380,7 @@ export default function Tasks() {
     const record = await createTask({
       title,
       dueDate,
-      module:           'Manual',
+      module:           module || 'Manual',
       userId:           targetUserId,
       assignedBy:       isAssigning ? userId : undefined,
       assignedByName:   isAssigning ? byName : undefined,
@@ -1336,10 +1408,16 @@ export default function Tasks() {
 
   async function handleQuickAdd(e) {
     e.preventDefault()
-    const title = quickTitle.trim()
-    if (!title) return
+    const raw = quickTitle.trim()
+    if (!raw) return
+    const p = parseQuickAdd(raw, parseOpts)
     setQuickTitle('')
-    await handleAdd({ title, assignUserId: null })
+    await handleAdd({
+      title:        p.title || raw,
+      dueDate:      p.dueDate || undefined,
+      assignUserId: p.assigneeId,
+      module:       p.module || undefined,
+    })
   }
 
   async function handleCopyAll() {
@@ -1426,14 +1504,28 @@ export default function Tasks() {
               <p className="text-[11px] text-slate-400 hidden md:block mt-0.5">N to add</p>
             </div>
 
-            {/* Desktop quick-add input */}
-            <form onSubmit={handleQuickAdd} className="hidden md:flex flex-1 max-w-xs items-center">
-              <input
-                value={quickTitle}
-                onChange={e => setQuickTitle(e.target.value)}
-                placeholder="Quick add…"
-                className="w-full text-sm border border-slate-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
-              />
+            {/* Desktop add: one control. Type and press Enter for a quick add
+                ("Pick up lumber tomorrow #Properties @Tony"), or press + for the full form. */}
+            <form onSubmit={handleQuickAdd} className="hidden md:block relative flex-1 max-w-md">
+              <div className="flex items-center rounded-full border border-slate-200 bg-white focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/20">
+                <input
+                  value={quickTitle}
+                  onChange={e => setQuickTitle(e.target.value)}
+                  placeholder={isAdmin ? 'Add a task: lumber tomorrow #Properties @Tony' : 'Add a task: lumber tomorrow #Properties'}
+                  aria-label="Quick add a task"
+                  className="flex-1 min-w-0 text-sm bg-transparent pl-4 pr-2 py-1.5 rounded-full focus:outline-none placeholder:text-slate-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAdd(true)}
+                  title="New task with more options (N)"
+                  aria-label="New task with more options"
+                  className="m-0.5 w-7 h-7 flex-shrink-0 bg-slate-900 text-white rounded-full flex items-center justify-center"
+                >
+                  <Plus size={15} />
+                </button>
+              </div>
+              <QuickAddPreview parsed={quickParsed} className="absolute left-3 top-full mt-1" />
             </form>
 
             <div className="ml-auto flex items-center gap-1.5 flex-shrink-0">
@@ -1460,45 +1552,45 @@ export default function Tasks() {
               {/* Add */}
               <button
                 onClick={() => setShowAdd(true)}
+                aria-label="New task"
                 className="w-8 h-8 bg-slate-900 text-white rounded-full flex items-center justify-center shadow md:hidden"
               >
                 <Plus size={18} />
               </button>
-              <button
-                onClick={() => setShowAdd(true)}
-                className="hidden md:flex items-center gap-1.5 bg-slate-900 text-white text-sm font-medium px-3 py-1.5 rounded-full shadow"
-              >
-                <Plus size={15} /> Add
-              </button>
             </div>
           </div>
 
-          {/* Admin user-switcher */}
+          {/* Admin user-switcher: initial circles, name on hover; agents get a small bot marker */}
           {isAdmin && otherUsers.length > 0 && (
-            <div className="flex gap-1.5 mt-2 mb-1 overflow-x-auto scrollbar-hide">
-              <button
-                onClick={() => { setAllTasks([]); setViewingUserId(userId) }}
-                className={`flex-none text-xs font-medium px-3 py-1 rounded-full border transition-colors ${
-                  viewingUserId === userId
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'
-                }`}
-              >
-                My Tasks
-              </button>
-              {otherUsers.map(u => (
-                <button
-                  key={u.id}
-                  onClick={() => { setAllTasks([]); setViewingUserId(u.id) }}
-                  className={`flex-none text-xs font-medium px-3 py-1 rounded-full border transition-colors ${
-                    viewingUserId === u.id
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'
-                  }`}
-                >
-                  {u.full_name}
-                </button>
-              ))}
+            <div className="flex items-center gap-1.5 mt-2 mb-1 overflow-x-auto scrollbar-hide py-0.5" role="group" aria-label="Whose tasks">
+              {[{ id: userId, full_name: myName, isMe: true }, ...otherUsers].map(u => {
+                const active = viewingUserId === u.id
+                const agent  = !u.isMe && isAgentProfile(u)
+                const label  = u.isMe ? `My tasks (${u.full_name})` : `${u.full_name}${agent ? ' (agent)' : ''}`
+                return (
+                  <button
+                    key={u.id}
+                    onClick={() => { if (!active) { setAllTasks([]); setViewingUserId(u.id) } }}
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={active}
+                    className={`relative flex-none w-8 h-8 rounded-full text-[11px] font-bold flex items-center justify-center transition-colors ${
+                      active
+                        ? 'bg-slate-900 text-white ring-2 ring-offset-2 ring-slate-900 ring-offset-slate-50'
+                        : agent
+                          ? 'bg-violet-100 text-violet-700 hover:bg-violet-200'
+                          : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+                    }`}
+                  >
+                    {u.isMe ? 'Me' : initials(u.full_name)}
+                    {agent && (
+                      <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-violet-600 text-white flex items-center justify-center ring-2 ring-slate-50">
+                        <Bot size={9} />
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
           )}
 
@@ -1518,28 +1610,28 @@ export default function Tasks() {
             )}
           </p>
 
-          {/* Filter chips */}
-          <div className="flex gap-1.5 overflow-x-auto pb-1 mb-3 scrollbar-hide">
+          {/* Filters: Today, then categories as coloured dots with labels */}
+          <div className="flex items-center gap-1 overflow-x-auto pb-1 mb-3 scrollbar-hide -ml-2">
             <button
               onClick={() => setFilter(f => f === 'today' ? 'All' : 'today')}
-              className={`flex-none text-xs font-medium px-3 py-1 rounded-full border transition-colors ${
-                filter === 'today'
-                  ? 'bg-amber-400 text-white border-amber-400'
-                  : 'bg-white text-amber-600 border-amber-300 hover:border-amber-400'
+              aria-pressed={filter === 'today'}
+              className={`flex-none flex items-center gap-1.5 text-xs font-medium px-2 py-1 rounded-md transition-colors ${
+                filter === 'today' ? 'bg-amber-100 text-amber-800' : 'text-slate-600 hover:bg-slate-200/70'
               }`}
             >
-              ⭐ Today
+              <Star size={12} className={filter === 'today' ? 'fill-amber-400 text-amber-500' : 'text-amber-500'} /> Today
             </button>
+            <span className="flex-none w-px h-4 bg-slate-200 mx-1" aria-hidden="true" />
             {MODULES.map(m => (
               <button
                 key={m}
                 onClick={() => setFilter(m)}
-                className={`flex-none text-xs font-medium px-3 py-1 rounded-full border transition-colors ${
-                  filter === m
-                    ? 'bg-slate-800 text-white border-slate-800'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'
+                aria-pressed={filter === m}
+                className={`flex-none flex items-center gap-1.5 text-xs px-2 py-1 rounded-md transition-colors ${
+                  filter === m ? 'bg-slate-200 text-slate-900 font-semibold' : 'text-slate-600 font-medium hover:bg-slate-200/70'
                 }`}
               >
+                {m !== 'All' && <span className={`w-2 h-2 rounded-full ${MODULE_ACCENT[m] || MODULE_ACCENT['Manual']}`} aria-hidden="true" />}
                 {m}
               </button>
             ))}
@@ -1715,7 +1807,7 @@ export default function Tasks() {
           onClose={() => setShowAdd(false)}
           onAdd={handleAdd}
           otherUsers={isAdmin ? otherUsers : []}
-          currentUserId={userId}
+          parseOpts={parseOpts}
         />
       )}
       {catchUpIds && (
@@ -1737,6 +1829,8 @@ export default function Tasks() {
           onToast={showToast}
           onOpenFull={() => navigate(`/tasks/${drawerTask.id}/full`)}
           currentUserId={userId}
+          assignees={assignees}
+          onReassign={handleReassign}
         />
       )}
     </div>

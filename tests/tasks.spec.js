@@ -14,9 +14,9 @@ async function goToTasks(page) {
 }
 
 async function createTask(page, title, dueDate) {
-  await page.getByRole('button', { name: '+' }).first().click()
+  await page.getByRole('button', { name: /new task/i }).filter({ visible: true }).first().click()
   await expect(page.getByText('New Task')).toBeVisible()
-  await page.getByPlaceholder('Task title').fill(title)
+  await page.getByPlaceholder(/tomorrow #Properties/).last().fill(title)
   if (dueDate) {
     await page.locator('input[type="date"]').fill(dueDate)
   }
@@ -203,7 +203,7 @@ test.describe('Module filter chips', () => {
 
     // Click "Happy Cuts" chip
     await page.getByRole('button', { name: 'Happy Cuts' }).click()
-    await expect(page.getByRole('button', { name: 'Happy Cuts' })).toHaveClass(/bg-slate-800/)
+    await expect(page.getByRole('button', { name: 'Happy Cuts' })).toHaveAttribute('aria-pressed', 'true')
 
     // "All" chip should no longer be active
     await expect(page.getByRole('button', { name: 'All' })).not.toHaveClass(/bg-slate-800/)
@@ -218,7 +218,7 @@ test.describe('Module filter chips', () => {
 test.describe('Add task dialog', () => {
   test('dialog title field required — button disabled when empty', async ({ page }) => {
     await goToTasks(page)
-    await page.getByRole('button', { name: '+' }).first().click()
+    await page.getByRole('button', { name: /new task/i }).filter({ visible: true }).first().click()
     await expect(page.getByText('New Task')).toBeVisible()
 
     const addBtn = page.getByRole('button', { name: 'Add Task' })
@@ -231,7 +231,7 @@ test.describe('Add task dialog', () => {
   test('mobile dialog renders as bottom sheet', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await goToTasks(page)
-    await page.getByRole('button', { name: '+' }).first().click()
+    await page.getByRole('button', { name: /new task/i }).filter({ visible: true }).first().click()
 
     // Drag handle visible on mobile
     await expect(page.locator('.md\\:hidden.w-10.h-1')).toBeVisible()
@@ -239,7 +239,7 @@ test.describe('Add task dialog', () => {
 
   test('pressing Escape closes the dialog', async ({ page }) => {
     await goToTasks(page)
-    await page.getByRole('button', { name: '+' }).first().click()
+    await page.getByRole('button', { name: /new task/i }).filter({ visible: true }).first().click()
     await expect(page.getByText('New Task')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByText('New Task')).not.toBeVisible()

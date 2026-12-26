@@ -55,3 +55,16 @@ export function catchUpKeyAction(key) {
     default:  return null
   }
 }
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS   = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Friendly due date: "Mon, May 11", with the year added when it isn't this year. */
+export function friendlyDate(ymd, todayYmd) {
+  if (!ymd) return ''
+  const [y, m, d] = String(ymd).slice(0, 10).split('-').map(Number)
+  if ([y, m, d].some(Number.isNaN)) return ''
+  const wd = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]
+  const base = `${wd}, ${MONTHS[m - 1]} ${d}`
+  return todayYmd && Number(todayYmd.slice(0, 4)) === y ? base : `${base}, ${y}`
+}
