@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react'
 import {
   LayoutDashboard, Building2, Landmark, Clipboard,
   Users, ScrollText, X, LogOut, Egg, FileText, Tag, Leaf, ListTodo, ChefHat, Activity, Bitcoin, Wallet, PiggyBank, Bot, Shield, UserCog, Wrench, Calculator,
-  ChevronDown, Star, MessageSquare, Cpu, Rocket, Kanban, PhoneCall, TrendingUp, ChartLine, Clapperboard,
+  ChevronDown, Star, MessageSquare, Cpu, Rocket, Kanban, PhoneCall, TrendingUp, ChartLine, Clapperboard, Network,
   Briefcase, Package, Target,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -230,6 +230,7 @@ export default function Sidebar({ open, onClose }) {
         (isAdmin || permissions.can_view_recipes) && { to: '/recipes', icon: ChefHat, label: 'Recipes' },
         permissions.documents && { to: '/documents', icon: FileText, label: 'Documents', badge: docsActionCount || null },
         isAdmin && { to: '/calls', icon: PhoneCall, label: 'Calls' },
+        isAdmin && { to: '/architecture', icon: Network, label: 'Architecture' },
         permissions.can_view_backlog && { to: '/backlog', icon: Clipboard, label: 'Backlog' },
       ].filter(Boolean),
     },
