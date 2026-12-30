@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { GOALS } from '../../lib/progressMath'
 import { AskCard, DoneRow, EmptyRow, LeadCard, MovedRow, StepRow, UseAll, leadCard } from './StepCards'
-import { dayWord, useStepActions } from './useStepActions'
+import { useStepActions } from './useStepActions'
 
 const list = 'divide-y divide-slate-100 rounded-xl border border-slate-100 bg-white shadow-sm'
 const Label = ({ children }) => <h2 className="mb-2 mt-5 text-sm font-semibold text-slate-500">{children}</h2>

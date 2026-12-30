@@ -1,4 +1,4 @@
-import { AUTO_SOURCE, answeredByWeek, channelSplit, dayLabel, shiftDate, sumBetween, weekStart, weeklyTotals } from '../../lib/progressMath'
+import { AUTO_SOURCE, answeredByWeek, channelSplit, sumBetween, weekStart, weeklyTotals } from '../../lib/progressMath'
 import SourceNote from './SourceNote'
 import WeekBars from './WeekBars'
 
