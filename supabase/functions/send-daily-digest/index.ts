@@ -55,9 +55,9 @@ async function buildSnapshot(_userId: string) {
     safeList(PM_BASE, 'Lease Agreements'),
     safeList(PM_BASE, 'Maintenance Requests', { filterByFormula: "AND(NOT({Status}='Closed'), NOT({Status}='Resolved'))" }),
     safeList(PM_BASE, 'Invoices Payments', { filterByFormula: "{Status}='Overdue'" }),
-    // New rent invoices (Lease Invoice): unpaid past the due date. 'processing' means the tenant has started paying.
+    // New rent invoices (Lease Invoice), late fees left out: unpaid past the due date. 'processing' means the tenant has started paying.
     safeList(PM_BASE, 'tblvBW1tHvXrjL6Go', {
-      filterByFormula: "AND(OR({Status}='open',{Status}='past_due',{Status}='failed',{Status}='disputed'), NOT({Due Date}=BLANK()), IS_BEFORE({Due Date}, TODAY()))",
+      filterByFormula: "AND(OR({Status}='open',{Status}='Past Due',{Status}='past_due',{Status}='failed',{Status}='disputed'), NOT({Kind}='Late fee'), NOT({Due Date}=BLANK()), IS_BEFORE({Due Date}, TODAY()))",
     }),
   ])
   const payments = [...legacyPayments, ...rentInvoices.map((r: any) => ({ fields: { Amount: r.fields['Amount Due'] } }))]

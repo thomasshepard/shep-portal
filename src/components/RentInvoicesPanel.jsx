@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import LoadingSpinner from './LoadingSpinner'
+import LateFeesCard from './LateFeesCard'
 import { previewRentInvoices, sendRentInvoices, fetchOpenLeaseInvoices, LEASE_INVOICE_FIELDS } from '../lib/rentInvoices'
 import { fmtCurrency, fmtDate } from '../lib/airtable'
 
@@ -300,6 +301,11 @@ export default function RentInvoicesPanel() {
           )}
         </div>
 
+      {/* Only once the deployed rent-invoices function knows about late fees */}
+      {preview?.lateFees && (
+        <LateFeesCard fees={preview.lateFees} notes={preview.lateNotes} waiting={preview.lateWaiting} onChange={load} />
+      )}
+
       {/* Section 2: Open invoices */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-4">
@@ -328,6 +334,9 @@ export default function RentInvoicesPanel() {
                       <span className={`px-2 py-0.5 rounded-full text-xs ${chipClass}`}>
                         {status || '—'}
                       </span>
+                      {f[LEASE_INVOICE_FIELDS.kind] === 'Late fee' && (
+                        <span className="px-2 py-0.5 rounded-full text-xs bg-amber-100 text-amber-800">Late fee</span>
+                      )}
                     </div>
                     <div className="flex items-center gap-4 text-sm text-gray-500 flex-wrap">
                       <span>Amount Due: {fmtCurrency(f[LEASE_INVOICE_FIELDS.amountDue])}</span>

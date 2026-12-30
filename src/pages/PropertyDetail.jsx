@@ -225,7 +225,8 @@ export default function PropertyDetail() {
           : Promise.resolve({ data: [] }),
       ])
       setTenants(tenantsRes.data || [])
-      setLeaseInvoices(leaseInvRes.data || [])
+      // Late fee drafts and skipped fees belong to the Rent tab. A sent fee shows here.
+      setLeaseInvoices((leaseInvRes.data || []).filter(r => !(r.fields?.Kind === 'Late fee' && ['draft', 'void'].includes(r.fields?.Status))))
     } catch (e) {
       toast.error('Failed to load property: ' + e.message)
     } finally {
@@ -525,7 +526,7 @@ export default function PropertyDetail() {
             const remainingColor = monthsRemaining == null ? 'text-gray-700' : monthsRemaining <= 0 ? 'text-red-600' : monthsRemaining <= 3 ? 'text-orange-500' : monthsRemaining <= 6 ? 'text-yellow-600' : 'text-gray-700'
 
             const leaseTermLabel = months === 1 ? 'Month-to-month' : months != null ? `${months} months` : null
-            const latestLeaseInv = leaseInvMap[arr(lf['Lease Invoice']).at(-1)]
+            const latestLeaseInv = leaseInvMap[arr(lf['Lease Invoice']).filter(id => leaseInvMap[id] && leaseInvMap[id].fields?.Kind !== 'Late fee').at(-1)]
 
             const phone = safeRender(tf['Phone number'], '')
             const email = safeRender(tf.Email, '')
@@ -684,7 +685,7 @@ export default function PropertyDetail() {
                     const invLink = safeRender(inv.fields?.['Link to Invoice'], '')
                     return (
                       <tr key={inv.id}>
-                        <td className="px-3 py-2 font-mono text-xs text-gray-600">{safeRender(inv.fields?.['Stripe Invoice ID'])}</td>
+                        <td className="px-3 py-2 font-mono text-xs text-gray-600">{safeRender(inv.fields?.['Stripe Invoice ID'])}{inv.fields?.Kind === 'Late fee' && ' (late fee)'}</td>
                         <td className="px-3 py-2">{fmtDate(safeRender(inv.fields?.['Due Date'], ''))}</td>
                         <td className="px-3 py-2">
                           <span className={`px-1.5 py-0.5 rounded-full text-xs ${invStatus === 'paid' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}`}>

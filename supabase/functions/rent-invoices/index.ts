@@ -1,9 +1,16 @@
 // Admin only; preview reads Airtable only; send writes Lease Invoice rows (draft first) and Tenants' Stripe Customer ID, then calls Stripe. Deploy with JWT verification on (default).
-import { requireAdmin, AuthError } from '../_shared/auth.ts'
+// daily marks late rent Past Due and drafts late fees in Airtable; it never calls Stripe. It is the one action the scheduler (x-cron-key) may run.
+// late-fee-send and late-fee-skip act on one drafted fee, on an admin's tap.
+import { requireAdmin } from '../_shared/auth.ts'
+// Not guardCaller: that one only logs a failed check until CRON_AUTH_ENFORCE is on.
+import { hasValidCronKey } from '../_shared/cronAuth.ts'
 import { buildPreview } from '../_shared/rentPreview.js'
 import { centralToday } from '../_shared/rentMath.js'
 import { getStripeClientForAccount, STRIPE_ACCOUNTS } from '../_shared/stripeAccounts.ts'
 import { sendRentInvoices } from '../_shared/rentSend.js'
+import {
+  authorizeRentCall, isLateFeeRunKey, listLateFees, planLateRent, runDailyLateRent, sendLateFee, skipLateFee
+} from '../_shared/rentLateFee.js'
 
 const AIRTABLE_PAT = Deno.env.get('AIRTABLE_PAT') ?? ''
 const PM_BASE = 'appeuX9BHNgVXxdYZ'
@@ -23,13 +30,14 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type'
 }
 
-async function listAll(tableId: string): Promise<any[]> {
+async function listAll(tableId: string, filterByFormula = ''): Promise<any[]> {
   const allRecords: any[] = []
   let offset: string | null = null
 
   while (true) {
     const url = new URL(`https://api.airtable.com/v0/${PM_BASE}/${tableId}`)
     if (offset) url.searchParams.set('offset', offset)
+    if (filterByFormula) url.searchParams.set('filterByFormula', filterByFormula)
 
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${AIRTABLE_PAT}` }
@@ -98,6 +106,12 @@ async function updateRecord(table: string, id: string, fields: Record<string, un
   }
 }
 
+// Lease Invoice rows with this Run Key, read fresh.
+async function invoicesByRunKey(key: string) {
+  if (!/^[A-Za-z0-9:-]+$/.test(key)) throw new Error('Bad run key')
+  return listAll(TABLES.invoices, `{Run Key}='${key}'`)
+}
+
 function stripeFor(account: string) {
   if (!account || !(account in STRIPE_ACCOUNTS)) {
     throw new Error('No rent Stripe account for this property')
@@ -122,27 +136,56 @@ Deno.serve(async (req) => {
     )
   }
 
+  const reply = (payload: unknown, status = 200) => new Response(
+    JSON.stringify(payload),
+    { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+  )
+
+  let body: any
   try {
-    await requireAdmin(req)
-  } catch (err) {
-    const status = err instanceof AuthError ? err.status : 401
-    return new Response(
-      JSON.stringify({ error: (err as Error).message }),
-      { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    )
+    body = await req.json()
+  } catch {
+    body = {}
   }
+  const action = body?.action
+
+  const denied = await authorizeRentCall({
+    action,
+    cronKeyValid: hasValidCronKey(req),
+    requireAdmin: () => requireAdmin(req),
+  })
+  if (denied) return reply({ error: denied.error }, denied.status)
 
   try {
-    const body = await req.json()
-    const { action } = body
-
     if (action === 'preview') {
       const data = await loadData()
-      const result = buildPreview(data, centralToday())
-      return new Response(
-        JSON.stringify(result),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      )
+      const today = centralToday()
+      const late = planLateRent(data, today)
+      return reply({
+        ...buildPreview(data, today),
+        lateFees: listLateFees(data, today),
+        lateNotes: late.notes,
+        lateWaiting: late.items.length,
+      })
+    }
+
+    if (action === 'daily') {
+      const result = await runDailyLateRent({
+        data: await loadData(),
+        today: centralToday(),
+        deps: { invoicesByRunKey, createRecord, updateRecord },
+      })
+      console.log('[rent-invoices] daily', result.markedPastDue, 'past due,', result.feesDrafted, 'fees drafted,', result.errors.length, 'errors')
+      return reply(result)
+    }
+
+    if (action === 'late-fee-send' || action === 'late-fee-skip') {
+      const { runKey, expectedCents } = body
+      if (!isLateFeeRunKey(runKey)) return reply({ error: 'runKey must be one late fee key' }, 400)
+      const deps = { stripeFor, invoicesByRunKey, updateRecord }
+      return reply(action === 'late-fee-send'
+        ? await sendLateFee({ runKey, expectedCents, data: await loadData(), today: centralToday(), deps })
+        : await skipLateFee({ runKey, today: centralToday(), deps }))
     }
 
     if (action === 'send') {

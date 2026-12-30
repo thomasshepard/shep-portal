@@ -42,10 +42,28 @@ export function leaseLines(lease) {
   return parts.filter(p => p.cents > 0)
 }
 
-// Due date is grace day 1, so with 5 grace days the last on-time day is due+4
-// and the late fee date is due+5.
+// Last on-time day. The due date is grace day 1, so 5 grace days end on due+4.
+// The lease moves a last day that lands on a Sunday to Monday (spec section 3b).
+export function graceThrough(dueDate, graceDays) {
+  const last = addDays(dueDate, graceDays - 1)
+  return new Date(last + 'T12:00:00Z').getUTCDay() === 0 ? addDays(last, 1) : last
+}
+
+// First day the rent is late: the day after the last on-time day.
 export function lateFeeDate(dueDate, graceDays) {
-  return addDays(dueDate, graceDays)
+  return addDays(graceThrough(dueDate, graceDays), 1)
+}
+
+// Late fee terms from the rental unit, with the billing row's override on top.
+// Late Fee Cap Percent is an Airtable percent field, which the API returns as a
+// fraction (10% arrives as 0.1). capPct is in percent (10).
+export function unitLateTerms(unit, scheduleRow) {
+  const cap = num(unit?.fields['Late Fee Cap Percent'])
+  return {
+    grace: num(unit?.fields['Grace Period Days']),
+    flatFee: num(scheduleRow?.fields['Late Fee Override']) ?? num(unit?.fields['Late Fee Amount']),
+    capPct: cap === null ? null : Math.round(cap * 10000) / 100,
+  }
 }
 
 // Late fee: smaller of the flat fee and cap percent of rent (cents), or null.
@@ -66,9 +84,7 @@ export function leaseTerms({ lease, unit, property, payer, today }) {
   const dueDay = leaseDueDay(lease)
   const accountName = property?.fields['Stripe Account'] || ''
   const account = rentAccountKey(accountName)
-  const grace = num(unit?.fields['Grace Period Days'])
-  const flatFee = num(unit?.fields['Late Fee Amount'])
-  const capPct = num(unit?.fields['Late Fee Cap Percent'])
+  const { grace, flatFee, capPct } = unitLateTerms(unit)
   const email = payer?.fields.Email || ''
   const endDate = f['End Date'] || null
 
@@ -88,7 +104,7 @@ export function leaseTerms({ lease, unit, property, payer, today }) {
       ? { ok: true, detail: f['Due Day Override'] ? `Day ${dueDay} (override)` : `Day ${dueDay} (from start date)` }
       : { ok: false, detail: 'No Start Date on the lease and no Due Day Override' },
     graceLateFee: grace !== null && flatFee !== null
-      ? { ok: true, detail: `${grace} days grace, ${fmtUsd(toCents(flatFee))} late fee${capPct !== null ? `, capped at ${capPct}%` : ''}` }
+      ? { ok: true, detail: `${grace} days grace, ${fmtUsd(toCents(flatFee))} late fee${capPct !== null ? `, capped at ${capPct}%` : ', no cap set, so no late fee will be drafted'}` }
       : { ok: false, detail: 'Grace period or late fee is not set on the rental unit' }
   }
 

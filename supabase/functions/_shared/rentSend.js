@@ -17,6 +17,7 @@ export const LI = {
   failureReason: 'fldcOi0SV4N9jQM0G',
   hostedUrl: 'fldn0VcBZoLhd20Y6',
   pdfUrl: 'fldB01ODjcCmzntck',
+  notes: 'fld3nraQUxMbbGY71',
 }
 export const TENANT_STRIPE_CUSTOMER_ID = 'fldhczpBALyYrcrdl'
 export const LEASE_INVOICE_TABLE = 'tblvBW1tHvXrjL6Go'

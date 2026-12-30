@@ -22,13 +22,13 @@ Cases marked **phase 2** need code that isn't built yet. They are in the test fi
 | T3 | Failure Reason says the bank's reason (like insufficient funds) | **Phase 2**: it reads "Payment failed" today | todo | Step 6 shows it |
 | T3 | Failed payment drafts the Returned Payment Fee | **Phase 2** | todo | No |
 | T4 | Late fee math: smaller of $55 and 10% of what's unpaid; due date is grace day 1 (due the 23rd, late after the 27th) | Works (math only) | Yes | No |
-| T4 | Sunday rule: last grace day on a Sunday moves to Monday | **Phase 2**: not in the code yet (spec says it is) | todo | No |
-| T4 | Daily job marks Past Due after grace | **Phase 2** | todo | No |
-| T4 | Past Due makes a draft Late fee invoice for your tap | **Phase 2** | todo | No |
+| T4 | Sunday rule: last grace day on a Sunday moves to Monday | Works | Yes | No |
+| T4 | Daily job marks Past Due after grace; processing, paid, void and draft never are | Works, once deployed and scheduled | Yes (`rentLateFee.test.mjs`) | No |
+| T4 | Past Due makes one draft Late fee for Send or Skip; double runs, part payments, payment landing before Send | Works, once deployed | Yes (`rentLateFee.test.mjs`) | No |
 | T5 | 195 Kingwood bills in the Shepard Holdings account, with its own Stripe customer and its own webhook secret | Works | Yes | Optional step 12 |
 | T5 | A Shepard Holdings event sent to the East Meadow URL is refused | Works | Yes | No |
 | T6 | 589 Dyer plan: $475 on the 19th and $475 on the 1st, two invoices, each 10 days ahead with its own Run Key; can't send if they don't add up to $950 | Works | Yes | No |
-| T6 | $45 fee and own grace period per installment (Late Fee Override) | **Phase 2**: the override field exists, nothing reads it | todo | No |
+| T6 | $45 fee and own grace period per installment (Late Fee Override) | Works | Yes | No |
 | T7 | Refund marks `refunded`; dispute marks `disputed` (looked up in the right account); void frees the Run Key | Works. A partial refund also shows `refunded` | Yes | Steps 9 and 10 |
 | T7 | Push alerts for failed, refunded, disputed, past due | **Phase 2** | todo | No |
 | T8 | Invoices without the rent metadata are ignored: hand-made, Happy Cuts, old Feb 2025 test rows | Works | Yes | Step 11 |
@@ -37,9 +37,13 @@ Cases marked **phase 2** need code that isn't built yet. They are in the test fi
 | T11 | Webhook endpoint must use API version **2024-12-18.acacia** | See note below | Yes | Steps 2 and 3 |
 | T12 | Test-run safety on the real 182 Virginia lease | See note below | Yes | Steps 0 and 14 |
 
-The automated count today: 53 passing scenario tests and 10 to-do (phase 2 or small gaps), on top of the 75 tests that were already there.
+The automated count on Dec 30: 215 passing tests across the repo and 5 to-do (phase 2 or small gaps).
 
 ### Things the tests turned up
+
+- **Late fee cap (fixed Dec 30).** Late Fee Cap Percent is an Airtable percent field, and the API returns 10% as 0.1. The code read that as 0.1%, so a $55 fee on $1,100 rent would have shown as $1.10. Nothing billed a fee yet, so no invoice was affected.
+- **Rent can still be billed twice one way (open).** If a lease is billed from the lease itself, and a Rent Schedule row for the same due day is added afterward, that month shows under Due to go out again. Until that is fixed, add billing rows only before that month's invoice goes out.
+- **A stopped rent send may still go out (open).** Rent invoices are made with Stripe's `auto_advance` on, and Stripe finalizes and emails such drafts by itself after about an hour. So a draft stopped because its total was wrong should be deleted in Stripe right away. Late fees have it off.
 
 - **Webhook API version (T11).** The code finds the invoice for `payment_intent.processing` and `charge.refunded` through an `invoice` field that Stripe removed from those objects in API 2025-03-31.basil. If the webhook endpoint is made on a newer version, `processing` and `refunded` are silently ignored (paid, failed and disputed still work). So when you make the endpoints, pick API version 2024-12-18.acacia, the version the code uses. Updating the code for newer versions is a phase 2 item.
 - **Leftover test invoices block real ones (T12).** The TEST billing row is on the real 182 Virginia lease. Its test invoice counts as "this lease is billed for that due date", so the real invoice for the same date won't show until the test row in Lease Invoice is set to `void`. Step 14 covers this.
@@ -60,7 +64,7 @@ Checked in Airtable on Dec 22: the only lease with **Billing On** is 182 Virgini
 ### Step 1. Test-mode API key (East Meadow)
 
 1. Stripe dashboard, East Meadow Properties account, switch to **Test mode** (or a sandbox).
-2. Developers, API keys, **Create restricted key**. Permissions: **Write** Customers, Invoices, Invoice items; **Read** Charges. Everything else None.
+2. Developers, API keys, **Create restricted key**. Permissions: **Write** Customers, Invoices, Invoice items; **Read** Charges and PaymentIntents. Everything else None.
 3. Supabase dashboard, Edge Functions, **Secrets**: set `STRIPE_EAST_MEADOW_KEY` to that key (it starts `rk_test_`).
 4. Stripe, test mode, Settings, Payment methods: make sure **ACH Direct Debit** (US bank account) is on.
 

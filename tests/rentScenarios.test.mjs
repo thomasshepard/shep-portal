@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { buildPreview } from '../supabase/functions/_shared/rentPreview.js'
 import { sendRentInvoices } from '../supabase/functions/_shared/rentSend.js'
 import { handleWebhookRequest } from '../supabase/functions/_shared/rentWebhook.js'
-import { lateFeeCents, lateFeeDate } from '../supabase/functions/_shared/rentLease.js'
+import { graceThrough, lateFeeCents, lateFeeDate } from '../supabase/functions/_shared/rentLease.js'
 import { dueDateUnixNoonCentral } from '../supabase/functions/_shared/rentMath.js'
 import { rec, FakeAirtable, FakeStripe, signStripe, verifyStripe, TEST_SECRETS } from './support/rentHarness.mjs'
 
@@ -64,9 +64,9 @@ function fixture() {
       rec('recDyerPayer00001', { Name: 'Dyer Payer', Email: 'dyer@example.com' }),
     ],
     units: [
-      rec('recUnit182000001', { Property: ['recProp182000001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 10 }),
-      rec('recUnitKing00001', { Property: ['recPropKing00001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 10 }),
-      rec('recUnitDyer00001', { Property: ['recPropDyer00001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 10 }),
+      rec('recUnit182000001', { Property: ['recProp182000001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 0.1 }),
+      rec('recUnitKing00001', { Property: ['recPropKing00001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 0.1 }),
+      rec('recUnitDyer00001', { Property: ['recPropDyer00001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 0.1 }),
     ],
     properties: [
       rec('recProp182000001', { Address: '182 Virginia St Cookeville TN', 'Stripe Account': 'East Meadow Properties' }),
@@ -382,7 +382,7 @@ describe('T4 late rent (5-day grace, $55 fee, 10% cap)', () => {
   })
 
   test('due date is grace day 1: due the 23rd, late after the 27th (fee date the 28th)', () => {
-    assert.equal(lateFeeDate('2026-12-23', 5), '2026-12-28')
+    assert.equal(lateFeeDate('2026-11-23', 5), '2026-11-28')
     assert.equal(lateFeeDate('2026-12-24', 5), '2026-12-29')
   })
 
@@ -392,30 +392,18 @@ describe('T4 late rent (5-day grace, $55 fee, 10% cap)', () => {
     assert.equal(row.lateFeeCents, 5500)
   })
 
-  test('today an unpaid invoice past grace just stays "open" (no Past Due, no fee)', async () => {
-    const w = world()
-    await sendAndPayTest(w)
-    assert.equal(status(w, TEST_KEY), 'open')
-    // Nothing in preview/send/webhook looks at the calendar after sending.
-    assert.equal(preview(w, '2026-12-30').rows.some(r => r.runKey.startsWith('recSchedTest00001') && r.dueDate === '2026-12-24'), false)
-  })
-
-  test('Sunday rule: last grace day on a Sunday moves to Monday', { todo: PHASE2 }, () => {
+  test('Sunday rule: last grace day on a Sunday moves to Monday', () => {
     // Due Wed Jan 20, 2027: grace days Jan 20-24, and Jan 24 is a Sunday,
     // so the lease gives through Monday Jan 25 and the fee date is Jan 26.
+    assert.equal(graceThrough('2027-01-20', 5), '2027-01-25')
     assert.equal(lateFeeDate('2027-01-20', 5), '2027-01-26')
+    // Dec 23, 2026 is the same: day 5 is Sunday Dec 27, so late from Dec 29.
+    assert.equal(lateFeeDate('2026-12-23', 5), '2026-12-29')
+    // A Saturday last day does not move, even though the fee date is a Sunday.
+    assert.equal(lateFeeDate('2027-01-19', 5), '2027-01-24')
   })
 
-  test('a daily job marks open or failed invoices Past Due after grace', { todo: PHASE2 }, () => {
-    const src = readFileSync(new URL('../supabase/functions/rent-invoices/index.ts', import.meta.url), 'utf8')
-    assert.match(src, /action === 'daily'/)
-  })
-
-  test('Past Due makes a draft "Late fee" invoice for Thomas to send or skip', { todo: PHASE2 }, () => {
-    assert.fail('no late fee draft code yet')
-  })
-
-  test('payment plan installments use Late Fee Override ($45) instead of the unit fee', { todo: PHASE2 }, () => {
+  test('payment plan installments use Late Fee Override ($45) instead of the unit fee', () => {
     const row = preview(world(), '2026-12-15').rows.find(r => r.runKey === DYER19_KEY)
     assert.equal(row.lateFeeCents, 4500)
   })
@@ -510,10 +498,6 @@ describe('T6 589 Dyer payment plan: two $475 invoices a month', () => {
     const r = await send(w, [DYER19_KEY], '2026-12-15')
     assert.equal(r.results[0].status, 'skipped')
     assert.equal(w.stripe.east_meadow.calls.length, 0)
-  })
-
-  test('each installment gets its own grace period and a $45 fee', { todo: PHASE2 }, () => {
-    assert.fail('late fees per installment come with the phase 2 late fee drafts')
   })
 })
 

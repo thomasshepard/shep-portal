@@ -9,7 +9,7 @@ import {
   fromCents,
   fmtUsd
 } from './rentMath.js'
-import { leaseTerms, leaseNextDue, lateFeeDate, lateFeeCents } from './rentLease.js'
+import { leaseTerms, leaseNextDue, lateFeeDate, lateFeeCents, unitLateTerms } from './rentLease.js'
 
 export function buildPreview(data, today) {
   const leaseMap = new Map(data.leases.map(r => [r.id, r]))
@@ -239,6 +239,8 @@ export function buildPreview(data, today) {
         }
       }
 
+      const late = unitLateTerms(unitMap.get(unitId), row)
+
       let resumeDraftId = null
       const draftInvoice = data.invoices.find(inv => {
         const fields = inv.fields
@@ -268,6 +270,9 @@ export function buildPreview(data, today) {
         lines: outputLines,
         paymentMethods: paymentMethodTypes(f['Payment Methods']),
         sendDaysBefore: rawSend ?? 10,
+        graceDays: late.grace,
+        lateFeeDate: late.grace !== null ? lateFeeDate(dueDate, late.grace) : null,
+        lateFeeCents: lateFeeCents(cents, late.flatFee, late.capPct),
         problems,
         resumeDraftId
       })
@@ -319,11 +324,12 @@ export function buildPreview(data, today) {
     }
     const key = runKey(lease.id, dueDate)
     // An invoice made from a schedule row has a different run key, so also match
-    // on lease + due date to avoid billing the same month twice.
+    // on lease + due date to avoid billing the same month twice. A late fee that
+    // happens to be due that day is not that month's rent.
     const billedForLease = data.invoices.some(inv => {
       const i = inv.fields
       return (i['Lease Agreements'] || []).includes(lease.id) && i['Due Date'] === dueDate &&
-        i.Status !== 'void' && !(i.Status === 'draft' && !i['Stripe Invoice ID'])
+        i.Kind !== 'Late fee' && i.Status !== 'void' && !(i.Status === 'draft' && !i['Stripe Invoice ID'])
     })
     if (billedForLease || hasLiveInvoice(key)) {
       notDue++
