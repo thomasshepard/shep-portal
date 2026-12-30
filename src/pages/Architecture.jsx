@@ -109,7 +109,7 @@ function EntryCard({ e, onEdit, onDelete }) {
 }
 
 export default function Architecture() {
-  const log = useAccessLog()
+  const { log } = useAccessLog()
   const [entries, setEntries] = useState(null)
   const [editing, setEditing] = useState(null)
 
@@ -118,7 +118,7 @@ export default function Architecture() {
     catch (err) { toast.error(err.message || 'Could not load entries'); setEntries([]) }
   }
   useEffect(() => {
-    log('architecture', 'view')
+    log('view', '/architecture')
     listEntries().then(d => setEntries(sortEntries(d)), err => { toast.error(err.message || 'Could not load entries'); setEntries([]) })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
