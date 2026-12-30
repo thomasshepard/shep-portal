@@ -23,10 +23,10 @@ const FIELDS = {
   COMPLETED_BY: 'fldCoLBTf1jlGp75w',   // name typed on a shared workstream link
 }
 
-export { FIELDS }
-
 const BASE_ID  = import.meta.env.VITE_TASKS_BASE_ID
 const TABLE_ID = 'tbl3Di18kSLwEj1vN'
+
+export { FIELDS, TABLE_ID }
 
 const BASE_URL = `https://api.airtable.com/v0/${BASE_ID}/${TABLE_ID}`
 const FIELD_ID_PARAM = 'returnFieldsByFieldId=true'
