@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import toast from 'react-hot-toast'
-import { checkLateRent, sendLateFee, skipLateFee } from '../lib/rentInvoices'
+import { checkLateRent, sendLateFee, showDates, skipLateFee } from '../lib/rentInvoices'
 import { fmtCurrency, fmtDate } from '../lib/airtable'
 
 // Drafted late fees. A draft is only a row in Airtable: the tenant hears nothing
@@ -91,8 +91,8 @@ export default function LateFeesCard({ fees, notes = [], waiting = 0, onChange }
                   </button>
                 </div>
               </div>
-              {fee.blocked && <p className="text-sm text-amber-700">{fee.blocked}</p>}
-              {error && <p className="text-sm text-red-700">{error}</p>}
+              {fee.blocked && <p className="text-sm text-amber-700">{showDates(fee.blocked)}</p>}
+              {error && <p className="text-sm text-red-700">{showDates(error)}</p>}
               {act && (
                 <div className="border-2 border-yellow-300 bg-yellow-50 rounded-lg p-4 space-y-3">
                   <p className="text-sm text-gray-800">
@@ -127,7 +127,7 @@ export default function LateFeesCard({ fees, notes = [], waiting = 0, onChange }
         <div className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-1">
           {notes.map(n => (
             <p key={n.rentKey} className="text-sm text-amber-800">
-              {n.address || 'No property'}, rent due {fmtDate(n.dueDate)}: {n.text}
+              {n.address || 'No property'}, rent due {fmtDate(n.dueDate)}: {showDates(n.text)}
             </p>
           ))}
         </div>

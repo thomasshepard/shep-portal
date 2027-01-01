@@ -109,6 +109,9 @@ export async function fetchOpenLeaseInvoices() {
   return { data: filtered, error: null }
 }
 
+// Messages from the rent code carry 2026-12-24. Show dates as the rest of the tab does.
+export const showDates = text => String(text ?? '').replace(/(\d{4})-(\d{2})-(\d{2})/g, '$2/$3/$1')
+
 // Calls the admin-only rent-invoices edge function. Reads the real error text
 // off the response on a non-2xx status (same pattern as Bookkeeping.jsx).
 async function callRentInvoices(body) {
