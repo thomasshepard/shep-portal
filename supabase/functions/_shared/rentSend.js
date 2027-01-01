@@ -1,4 +1,4 @@
-import { dueDateUnixNoonCentral, fmtUsd } from './rentMath.js'
+import { dueDateUnixNoonCentral, fmtUsd, rentAccountKey } from './rentMath.js'
 import { buildPreview } from './rentPreview.js'
 import { billingWindow, checkAlreadyBilled, isOtherShare } from './rentBilled.js'
 
@@ -22,6 +22,17 @@ export const LI = {
 export const TENANT_STRIPE_CUSTOMER_ID = 'fldhczpBALyYrcrdl'
 export const LEASE_INVOICE_TABLE = 'tblvBW1tHvXrjL6Go'
 export const TENANTS_TABLE = 'tblcUBwyCHhyYzUEC'
+
+// Null if it was deleted in Stripe. Any other trouble reaching Stripe still throws.
+async function findInvoice(stripe, id) {
+  try {
+    const invoice = await stripe.invoices.retrieve(id)
+    return invoice.deleted ? null : invoice
+  } catch (e) {
+    if (e.statusCode === 404) return null
+    throw e
+  }
+}
 
 export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWarnings = [], data, today, deps, nowMs = () => Date.now() }) {
   const preview = buildPreview(data, today)
@@ -65,17 +76,17 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWa
 
     // The start time stays on the row until the send is finished. It shows a send
     // that died, and tells another tab that this row is in use again.
-    const mine = {
+    const started = { [LI.failureReason]: `Send started ${new Date(nowMs()).toISOString()} and has not finished` }
+    const bill = {
       [LI.amountDue]: row.cents / 100,
       [LI.tenant]: [row.payerId],
       [LI.property]: [row.propertyId],
       [LI.stripeAccount]: row.accountName,
-      [LI.failureReason]: `Send started ${new Date(nowMs()).toISOString()} and has not finished`,
     }
     let leaseInvoiceId = row.resumeDraftId
     try {
       if (leaseInvoiceId) {
-        await deps.updateRecord(LEASE_INVOICE_TABLE, leaseInvoiceId, mine)
+        await deps.updateRecord(LEASE_INVOICE_TABLE, leaseInvoiceId, started)
       } else {
         const created = await deps.createRecord(LEASE_INVOICE_TABLE, {
           [LI.status]: 'draft',
@@ -84,7 +95,8 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWa
           [LI.dueDate]: row.dueDate,
           ...(row.scheduleId ? { [LI.rentSchedule]: [row.scheduleId] } : {}),
           [LI.leaseAgreements]: [row.leaseId],
-          ...mine,
+          ...bill,
+          ...started,
         })
         leaseInvoiceId = created.id
       }
@@ -94,9 +106,11 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWa
     }
 
     // Read the lease's invoices again now that this one has its own row. Another
-    // tab may have billed this rent since the list was loaded. Two sends at the
-    // same time each see the other's row here, so they can't both go on.
+    // tab may have billed this rent since the list was loaded. Two sends under
+    // different keys each see the other's row here, so they can't both go on. Two
+    // under the same key share Stripe's idempotency key, which allows one invoice.
     let idem
+    let voided = []
     try {
       const { from, to } = billingWindow(row.dueDate, row.dueDay)
       const fresh = await deps.invoicesBetween(from, to)
@@ -109,23 +123,20 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWa
 
       // A row voided in Airtable no longer counts as billed, but only Stripe knows
       // whether the tenant can still pay that invoice.
-      const voided = fresh.filter(r => r.fields.Status === 'void' && r.fields['Stripe Invoice ID'] &&
-        r.fields['Due Date'] === row.dueDate && (r.fields['Lease Agreements'] || []).includes(row.leaseId) && !isOtherShare(row, r.fields['Run Key']))
+      voided = fresh.filter(r => r.fields.Status === 'void' && r.fields['Stripe Invoice ID'] &&
+        r.fields.Kind !== 'Late fee' && r.fields.Kind !== 'Other' && r.fields['Due Date'] > from && r.fields['Due Date'] < to &&
+        (r.fields['Lease Agreements'] || []).includes(row.leaseId) && !isOtherShare(row, r.fields['Run Key']))
       for (const v of error ? [] : voided) {
         const id = v.fields['Stripe Invoice ID']
-        if ((v.fields['Stripe Account'] || row.accountName) !== row.accountName) {
-          error = `An earlier invoice for this rent (${id}) is in the ${v.fields['Stripe Account']} Stripe account. Make sure it is void there, then bill this one by hand.`
-          break
-        }
-        let old = null
-        try {
-          old = await stripe.invoices.retrieve(id)
-        } catch (e) {
-          if (e.statusCode !== 404) throw e // deleted is fine, unreachable is not
-        }
-        if (old && !old.deleted && old.status !== 'void') {
-          error = `Airtable says the earlier invoice (${id}) is void, but Stripe shows it as ${old.status}. ` +
-            (old.status === 'paid' ? 'To charge this rent again, bill it by hand in Stripe.' : 'Void it in Stripe first.')
+        const oldAccount = v.fields['Stripe Account'] || row.accountName
+        // In the account that made it, which may not be the property's account today.
+        const old = await findInvoice(oldAccount === row.accountName ? stripe : deps.stripeFor(rentAccountKey(oldAccount)), id)
+        if (old && old.status !== 'void') {
+          const fix = {
+            paid: 'To charge this rent again, bill it by hand in Stripe.',
+            draft: 'Delete that draft in Stripe first.',
+          }[old.status] || 'Void it in Stripe first.'
+          error = `Airtable says an earlier invoice due ${v.fields['Due Date']} (${id}) is void, but Stripe shows it as ${old.status}. ${fix}`
           break
         }
       }
@@ -184,11 +195,16 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWa
       }
 
       const found = await stripe.invoices.search({ query: `metadata['run_key']:'${row.runKey}'` })
-      invoice = found.data.find(i => i.status !== 'void') || null
+      // Stripe's search can lag and still show a voided invoice as open.
+      const old = new Set(voided.map(r => r.fields['Stripe Invoice ID']))
+      invoice = found.data.find(i => i.status !== 'void' && !old.has(i.id)) || null
+      if (invoice && invoice.customer !== customerId) {
+        throw new Error(`An earlier try made this invoice (${invoice.id}) for another customer. Nothing was sent. Delete or void it in Stripe, then send again a day later or bill it by hand`)
+      }
 
       if (!invoice) {
         isNewInvoice = true
-        invoice = await stripe.invoices.create({
+        const params = {
           customer: customerId,
           collection_method: 'send_invoice',
           // Stripe rejects a due_date in the past (sending on the due day after noon Central).
@@ -205,7 +221,14 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWa
             property: row.address,
             run_key: row.runKey,
           },
-        }, { idempotencyKey: idem })
+        }
+        invoice = await stripe.invoices.create(params, { idempotencyKey: idem })
+        // On a retry Stripe answers with the first try's invoice for 24 hours, even
+        // if that draft was deleted since. Then this one needs its own key.
+        while (row.resumeDraftId && !(await findInvoice(stripe, invoice.id))) {
+          idem += `-after-${invoice.id}`
+          invoice = await stripe.invoices.create(params, { idempotencyKey: idem })
+        }
       }
 
       // Never report an earlier invoice as this rent unless it is this rent.
@@ -230,7 +253,7 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWa
             amount: line.cents,
             currency: 'usd',
             description: line.name,
-          }, { idempotencyKey: `${idem}-item-${i}` })
+          }, { idempotencyKey: `rent-item-${invoice.id}-${i}` })
         }
       }
 
@@ -252,8 +275,8 @@ export async function sendRentInvoices({ runKeys, expectedCents = {}, acceptedWa
         [LI.hostedUrl]: invoice.hosted_invoice_url || '',
         [LI.pdfUrl]: invoice.invoice_pdf || '',
         [LI.issuedDate]: today,
-        // The amount Stripe confirmed above, in case another tab wrote a different one.
-        [LI.amountDue]: row.cents / 100,
+        // What Stripe just sent. A resumed row can hold an older amount or payer.
+        ...bill,
         [LI.status]: 'open',
         [LI.failureReason]: '',
       })

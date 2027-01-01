@@ -4,7 +4,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildPreview } from '../supabase/functions/_shared/rentPreview.js'
-import { sendRentInvoices } from '../supabase/functions/_shared/rentSend.js'
+import { LI, sendRentInvoices } from '../supabase/functions/_shared/rentSend.js'
 import { rec, FakeAirtable, FakeStripe } from './support/rentHarness.mjs'
 
 const TODAY = '2026-12-15'
@@ -50,7 +50,7 @@ const show = (w, today = TODAY) => buildPreview(w.at.snapshot(), today).rows
 const send = (w, runKeys, { today = TODAY, data = w.at.snapshot(), accept = [] } = {}) => sendRentInvoices({
   runKeys, acceptedWarnings: accept, data, today, nowMs: () => Date.parse(`${today}T15:00:00Z`),
   deps: {
-    stripeFor: () => w.S,
+    stripeFor: account => w.accounts?.[account] ?? w.S,
     createRecord: (t, f) => w.at.createRecord(t, f),
     updateRecord: (t, id, f) => w.at.updateRecord(t, id, f),
     invoicesBetween: (from, to) => w.at.invoicesBetween(from, to),
@@ -168,7 +168,7 @@ describe('the same rent never goes out twice', () => {
 
   test('shares changed after one went out: too much is blocked, too little is asked about', async () => {
     for (const [mine, theirs, check] of [
-      [25, 75, r => assert.match(r.problems.join(), /more than the \$1,100\.00 due that day/)],
+      [25, 75, r => assert.match(r.problems.join(), /more than the \$1,100\.00 rent/)],
       [75, 25, r => assert.match(r.warnings[0].text, /\$550\.00 .* already went out and \$275\.00 is waiting, but \$1,100\.00 is due that day/)],
     ]) {
       const w = world(d => d.schedule.push(half('recRow1', 'recPayer1'), half('recRow2', 'recPayer2')))
@@ -244,6 +244,54 @@ describe('retries and sends at the same time', () => {
     assert.equal(billed(w), 120000)
     assert.equal(w.at.data.invoices[0].fields['Amount Due'], 1200)
     assert.equal(w.at.data.invoices[0].fields['Failure Reason'], '')
+  })
+
+  test('a resumed row keeps its old amount until Stripe has the new one', async () => {
+    const w = world()
+    const real = w.S.customers.list
+    w.S.customers.list = async () => { throw new Error('Stripe 500') }
+    await sendAll(w)
+    w.at.data.leases[0].fields['Rent Amount'] = 1200
+    await sendAll(w)
+    assert.equal(w.at.data.invoices[0].fields['Amount Due'], 1100)
+    w.S.customers.list = real
+  })
+
+  test('the payer changed after a send broke partway: the old draft is not used for the new payer', async () => {
+    const w = world(d => d.schedule.push(scheduleRow('recRow1')))
+    const real = w.S.invoiceItems.create
+    w.S.invoiceItems.create = async () => { throw new Error('network dropped') }
+    await sendAll(w)
+    w.S.invoiceItems.create = real
+    w.at.data.schedule[0].fields.Payer = ['recPayer2']
+    const [r] = await sendAll(w)
+    assert.equal(r.ok, false)
+    assert.match(r.error, /for another customer\. Nothing was sent/)
+    assert.equal(billed(w), 0)
+  })
+
+  test('a leftover draft is deleted in Stripe, then sent again the same day: twice over', async () => {
+    const w = world()
+    const real = w.S.invoiceItems.create
+    for (let i = 0; i < 2; i++) {
+      w.S.invoiceItems.create = async () => { throw new Error('network dropped') }
+      await sendAll(w)
+      w.S.invoices_.clear()
+    }
+    w.S.invoiceItems.create = real
+    assert.equal((await sendAll(w))[0].ok, true)
+    assert.equal(w.S.allInvoices().length, 1)
+    assert.equal(billed(w), 110000)
+  })
+
+  test('a draft with the wrong total is never sent, and another way of billing it is stopped', async () => {
+    const w = world()
+    const real = w.S.invoices.retrieve
+    w.S.invoices.retrieve = async id => ({ ...(await real(id)), total: 55000 })
+    assert.match((await sendAll(w))[0].error, /check it in Stripe before sending/)
+    assert.ok(!w.S.calls.includes('invoices.finalizeInvoice'))
+    add(w, scheduleRow('recRow1'))
+    assert.equal(show(w).length, 0)
   })
 
   test('Stripe already holds a finalized invoice for another amount: not reported as sent', async () => {
@@ -392,8 +440,123 @@ describe('rent that should go out still does', () => {
     turnOff(w, 'recRow1')
     add(w, half('recRow3', 'recPayer1'))
     const rows = Object.fromEntries(show(w).map(r => [r.payerId, [r.problems.length, r.warnings.length]]))
-    assert.deepEqual(rows, { recPayer1: [1, 0], recPayer2: [0, 0] })
+    assert.deepEqual(rows, { recPayer1: [0, 1], recPayer2: [0, 0] })
     await sendAll(w)
+    assert.equal(billed(w), 110000)
+  })
+
+  test("one payer's row is replaced with another due day: the other payer's half is still shown, and can go", async () => {
+    const w = world(d => d.schedule.push(half('recRow1', 'recPayer1'), half('recRow2', 'recPayer2')))
+    await send(w, ['recRow1:2026-12-24'])
+    turnOff(w, 'recRow1')
+    add(w, half('recRow3', 'recPayer1', { 'Due Day': 8 }))
+    const row = show(w).find(r => r.scheduleId === 'recRow2')
+    assert.deepEqual(row.problems, [])
+    await send(w, [row.runKey], { accept: seen(row) })
+    assert.equal(billed(w), 110000)
+  })
+
+  test('one payer on both halves, the sent one replaced: the rest is still shown', async () => {
+    const w = world(d => d.schedule.push(half('recRow1', 'recPayer1'), half('recRow2', 'recPayer1')))
+    await send(w, ['recRow1:2026-12-24'])
+    turnOff(w, 'recRow1')
+    add(w, half('recRow3', 'recPayer1'))
+    const rows = show(w)
+    assert.equal(rows.length, 2)
+    for (const row of rows) assert.match(row.warnings[0].text, /Check that this isn't the same one again/)
+    await send(w, [rows[0].runKey], { accept: seen(rows[0]) })
+    assert.equal(billed(w), 110000)
+    // With the month full, the other one has nothing left to bill.
+    assert.equal(show(w).length, 0)
+  })
+
+  test('a three-way split that loses cents: every share goes out, and replacing one never hides another', async () => {
+    const third = (id, n) => half(id, `recPayer${n}`, { 'Share Value': 100 / 3 })
+    const w = world(d => {
+      d.tenants.push(rec('recPayer3', { Name: 'Payer 3', Email: 'three@example.com' }))
+      d.schedule.push(third('recRow1', 1), third('recRow2', 2), third('recRow3', 3))
+    })
+    await send(w, ['recRow1:2026-12-24'])
+    turnOff(w, 'recRow1')
+    w.at.data.schedule.splice(1, 0, third('recRow4', 1))
+    await sendAll(w)
+    assert.equal(w.S.allInvoices().length, 3)
+    assert.ok(Math.abs(billed(w) - 110000) <= 3, String(billed(w)))
+  })
+
+  test("one payer refunded and billed again: the other payer's half is still shown", async () => {
+    const w = world(d => d.schedule.push(half('recRow1', 'recPayer1'), half('recRow2', 'recPayer2')))
+    await send(w, ['recRow1:2026-12-24'])
+    w.at.data.invoices[0].fields.Status = 'refunded'
+    turnOff(w, 'recRow1')
+    add(w, half('recRow3', 'recPayer1'))
+    const again = show(w).find(r => r.scheduleId === 'recRow3')
+    await send(w, [again.runKey], { accept: seen(again) })
+    const left = show(w)
+    assert.deepEqual(left.map(r => r.scheduleId), ['recRow2'])
+    assert.match(left[0].problems.join(), /bill more than the \$1,100\.00 rent/)
+  })
+
+  test("two Airtable rows for one Stripe invoice count once: the other payer's half still goes", async () => {
+    const w = world(d => d.schedule.push(half('recRow1', 'recPayer1'), half('recRow2', 'recPayer2')))
+    await send(w, ['recRow1:2026-12-24'])
+    w.at.data.invoices.push(rec('recTwin', { ...w.at.data.invoices[0].fields }))
+    const [row] = show(w)
+    assert.deepEqual([row.scheduleId, row.problems, row.warnings], ['recRow2', [], []])
+    await sendAll(w)
+    assert.equal(billed(w), 110000)
+  })
+
+  test('a deleted draft whose retry also died: the third try still goes out', async () => {
+    const w = world()
+    // Try 1 dies after its items are in Stripe, and that draft is deleted there.
+    const save = w.at.updateRecord.bind(w.at)
+    w.at.updateRecord = async (t, id, f) => { if (f[LI.stripeInvoiceId]) throw new Error('Airtable down'); return save(t, id, f) }
+    await sendAll(w)
+    w.at.updateRecord = save
+    w.S.invoices_.clear()
+    // Try 2 dies before its items.
+    const real = w.S.invoiceItems.create
+    w.S.invoiceItems.create = async () => { throw new Error('network dropped') }
+    await sendAll(w)
+    w.S.invoiceItems.create = real
+    const [r] = await sendAll(w)
+    assert.equal(r.ok, true, r.error)
+    assert.equal(billed(w), 110000)
+  })
+
+  test('sent from the wrong Stripe account, voided there, then sent from the right one', async () => {
+    const w = world()
+    const right = new FakeStripe('shepard_holdings')
+    w.accounts = { east_meadow: w.S, shepard_holdings: right }
+    await sendAll(w)
+    w.at.data.properties[0].fields['Stripe Account'] = 'Shepard Holdings'
+    w.at.invoice(LEASE).fields.Status = 'void'
+    const [r] = await sendAll(w)
+    assert.match(r.error, /Stripe shows it as open\. Void it in Stripe first/)
+    assert.equal(right.allInvoices().length, 0)
+    w.S.voided(w.at.data.invoices[0].fields['Stripe Invoice ID'])
+    assert.equal((await sendAll(w))[0].ok, true)
+    assert.equal(billed(w), 0)
+    assert.equal(right.allInvoices()[0].total, 110000)
+  })
+
+  test('voided only in Airtable, then the due day moves: still stops', async () => {
+    const w = world(d => d.schedule.push(scheduleRow('recRow1')))
+    await sendAll(w)
+    w.at.data.invoices[0].fields.Status = 'void'
+    w.at.data.schedule[0].fields['Due Day'] = 25
+    const [r] = await sendAll(w)
+    assert.match(r.error, /due 2026-12-24 .* is void, but Stripe shows it as open/)
+    assert.equal(billed(w), 110000)
+  })
+
+  test('the voided invoice was deleted in Stripe: the rent can go out again', async () => {
+    const w = world()
+    await sendAll(w)
+    w.S.invoices_.delete(w.at.invoice(LEASE).fields['Stripe Invoice ID'])
+    w.at.invoice(LEASE).fields.Status = 'void'
+    assert.equal((await sendAll(w))[0].ok, true)
     assert.equal(billed(w), 110000)
   })
 
@@ -477,6 +640,20 @@ describe('rent that should go out still does', () => {
   test('a move-in invoice may hold the first rent: warns, does not hide it', () => {
     const w = world(d => d.invoices.push(rec('recX', { Kind: 'Move-in', Status: 'paid', 'Due Date': '2026-12-24', 'Amount Due': 2200, 'Lease Agreements': ['recLeaseA'] })))
     assert.match(show(w)[0].warnings[0].text, /move-in invoice due 2026-12-24/)
+  })
+
+  test('the lease is renewed under a new record after the rent went out: warns', async () => {
+    const w = world()
+    await sendAll(w)
+    const old = w.at.data.leases[0]
+    w.at.data.leases.push(rec('recLeaseB', { ...old.fields }))
+    old.fields.Status = 'Closed'
+    const [row] = show(w)
+    assert.match(row.warnings[0].text, /same property on another lease/)
+    await sendAll(w)
+    assert.equal(billed(w), 110000)
+    await send(w, [row.runKey], { accept: seen(row) })
+    assert.equal(billed(w), 220000)
   })
 
   test("another lease's invoice on the same day changes nothing", () => {

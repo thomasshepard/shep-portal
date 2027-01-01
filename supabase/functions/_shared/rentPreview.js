@@ -253,7 +253,7 @@ export function buildPreview(data, today) {
       // Rent for this due date may have gone out under another Run Key: from the
       // lease itself, or from a billing row that was since replaced or edited.
       const terms = {
-        leaseId, runKey: key, dueDate, dueDay, payerId, cents, leaseCents: split.totalCents, shares
+        leaseId, propertyId, runKey: key, dueDate, dueDay, payerId, cents, leaseCents: split.totalCents, shares
       }
       if (split.ok) {
         const earlier = checkAlreadyBilled(terms, data.invoices)
@@ -278,7 +278,6 @@ export function buildPreview(data, today) {
         ...terms,
         scheduleId: row.id,
         scheduleName: f.Name || '',
-        propertyId,
         unitId,
         address,
         payerName,
@@ -343,7 +342,7 @@ export function buildPreview(data, today) {
     const key = runKey(lease.id, dueDate)
     // An invoice made from a schedule row has a different run key, so also match
     // on lease + due date to avoid billing the same month twice.
-    const terms = { leaseId: lease.id, runKey: key, dueDate, dueDay: t.dueDay, payerId, cents: t.cents, leaseCents: t.cents }
+    const terms = { leaseId: lease.id, propertyId: property?.id || null, runKey: key, dueDate, dueDay: t.dueDay, payerId, cents: t.cents, leaseCents: t.cents }
     terms.shares = [{ id: lease.id, dueDate, payerId, cents: t.cents }]
     const earlier = checkAlreadyBilled(terms, data.invoices)
     if (earlier.billed || hasLiveInvoice(key)) {
@@ -358,7 +357,6 @@ export function buildPreview(data, today) {
       scheduleId: null,
       scheduleName: '',
       source: 'lease',
-      propertyId: property?.id || null,
       unitId: unit?.id || null,
       address,
       payerName: payer?.fields.Name || '',

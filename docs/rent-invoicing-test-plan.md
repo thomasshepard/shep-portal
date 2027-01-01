@@ -115,7 +115,7 @@ Stripe test mode, Payments, open the $1,100 payment, **Refund** in full. Expect 
 
 ### Step 10. Dispute (T7)
 
-1. In Airtable, change the TEST Rent Schedule row's **Due Day** from 24 to 25 (a new month key, so a new invoice). Refresh the Rent tab: one TEST row due Dec 25.
+1. In Airtable, change the TEST Rent Schedule row's **Due Day** from 24 to 25 (a new month key, so a new invoice). Refresh the Rent tab: one TEST row due Dec 25, with an amber note that the Dec 24 rent already went out. That note is right, and the send box shows it again before you confirm.
 2. Send it, then pay with routing `110000000`, account `000555555559` (Stripe's dispute test account).
 3. Expect `paid`, then `disputed`.
 4. Set Due Day back to 24.

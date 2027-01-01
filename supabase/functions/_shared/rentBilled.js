@@ -7,6 +7,8 @@
 import { clampDay, fmtUsd, toCents, ymd } from './rentMath.js'
 
 const arr = v => (Array.isArray(v) ? v : [])
+// Splitting a rent three ways can move a cent or two between rows.
+const ROUNDING = 3
 const sourceOf = key => String(key || '').split(':')[0]
 
 // The same due day one month earlier and later. Another rent date strictly
@@ -32,8 +34,9 @@ export function isOtherShare(row, key) {
 // and shares: what each way of billing this lease is set to bill now, this row
 // included, as { id, dueDate, payerId, cents }.
 //
-//   billed    everything due that day is already out. Nothing to send.
-//   problem   sending would bill the same rent again. Blocked, and it says why.
+//   billed    the whole month is already out. Nothing to send. Anything less
+//             than certain is shown, never hidden.
+//   problem   sending would bill more than the month's rent. Blocked.
 //   warnings  { key, text }. May be the same rent, and only a person can tell.
 //             Sent only if the admin saw that exact warning.
 export function checkAlreadyBilled(row, invoices, ownId = null) {
@@ -45,12 +48,21 @@ export function checkAlreadyBilled(row, invoices, ownId = null) {
   for (const inv of invoices) {
     const f = inv.fields
     const due = f['Due Date']
-    if (inv.id === ownId || !arr(f['Lease Agreements']).includes(row.leaseId)) continue
-    if (f.Status === 'void' || f.Kind === 'Late fee' || f.Kind === 'Other') continue
+    if (inv.id === ownId || f.Status === 'void' || f.Kind === 'Late fee' || f.Kind === 'Other') continue
     if (!due || due <= from || due >= to) continue
 
     const key = f['Run Key'] || ''
     const isSent = !(f.Status === 'draft' && !f['Stripe Invoice ID'])
+    if (!arr(f['Lease Agreements']).includes(row.leaseId)) {
+      // A renewal gets its own lease record, so the old lease may have billed this.
+      if (isSent && due === row.dueDate && row.payerId && arr(f.Tenant).includes(row.payerId) && arr(f.Property).includes(row.propertyId)) {
+        out.warnings.push({
+          key: [inv.id, 'lease', due, f['Amount Due'] || ''].join('|'),
+          text: `This payer already got an invoice due ${due} for the same property on another lease. Check that it wasn't this rent.`,
+        })
+      }
+      continue
+    }
     if (key && key === row.runKey) {
       if (isSent) out.billed = true
       continue
@@ -73,7 +85,9 @@ export function checkAlreadyBilled(row, invoices, ownId = null) {
     } else if (!cents || !(f.Kind === 'Rent' || (!f.Kind && key))) {
       warn(`An invoice due ${due}${amount} on this lease has no ${cents ? 'Kind' : 'amount'}, so I can't tell whether it was this rent. Check it, or fill that in on its Airtable row.`)
     } else if (due === row.dueDate) {
-      sent.push({ source, cents, payerId: arr(f.Tenant)[0] })
+      // Two Airtable rows can point at one Stripe invoice. It was billed once.
+      const stripeId = f['Stripe Invoice ID'] || inv.id
+      if (!sent.some(i => i.stripeId === stripeId)) sent.push({ stripeId, source, cents, payerId: arr(f.Tenant)[0] })
     } else if (!other || share(source).cents !== cents) {
       warn(`Rent due ${due}${amount} already went out on this lease. Check that this isn't the same month's rent.`)
     }
@@ -81,10 +95,16 @@ export function checkAlreadyBilled(row, invoices, ownId = null) {
 
   if (out.billed || !sent.length) return out
   const already = sent.reduce((s, i) => s + i.cents, 0)
-  // Sent from a row that has since been replaced, to the same payer for the same amount.
-  const isRepeat = s => s.payerId && sent.some(i => !share(i.source) && i.payerId === s.payerId && i.cents === s.cents)
-  // What belongs on this date: the month's rent, less the shares due on other days.
+  // A refund or a redo can fill the month without this payer ever being billed.
+  // Then the check below blocks it in sight instead of hiding it.
+  if (already >= row.leaseCents && (sent.length === 1 || sent.some(i => i.payerId === row.payerId))) {
+    return { billed: true, problem: null, warnings: [] }
+  }
+
   const isSentHere = s => sent.some(i => i.source === s.id)
+  // Sent from a row that has since been replaced, to the same payer for the same amount.
+  const isRepeat = s => s.payerId && sent.some(i => !share(i.source) && i.payerId === s.payerId && Math.abs(i.cents - s.cents) <= ROUNDING)
+  // What belongs on this date: the month's rent, less the shares due on other days.
   const expected = row.leaseCents - row.shares
     .filter(s => s.dueDate !== row.dueDate && !isSentHere(s))
     .reduce((s, x) => s + x.cents, 0)
@@ -92,14 +112,15 @@ export function checkAlreadyBilled(row, invoices, ownId = null) {
     .filter(s => s.dueDate === row.dueDate && !isSentHere(s) && !isRepeat(s))
     .reduce((s, x) => s + x.cents, 0)
 
-  if (already >= expected) {
-    out.billed = true
-  } else if (isRepeat(row)) {
-    out.problem = `This payer already got an invoice for ${fmtUsd(row.cents)} for the rent due ${row.dueDate}.`
-  } else if (already + row.cents > expected) {
+  if (already + row.cents > row.leaseCents + ROUNDING) {
     out.problem = `${fmtUsd(already)} of the rent due ${row.dueDate} already went out on this lease. ` +
-      `Sending this too would bill more than the ${fmtUsd(expected)} due that day. Void the earlier invoice first, or bill the rest by hand.`
-  } else if (already + waiting !== expected) {
+      `Sending this too would bill more than the ${fmtUsd(row.leaseCents)} rent. Void the earlier invoice first, or bill the rest by hand.`
+  } else if (isRepeat(row)) {
+    out.warnings.push({
+      key: ['repeat', row.dueDate, row.payerId, row.cents, already].join('|'),
+      text: `This payer already got an invoice for ${fmtUsd(row.cents)} for the rent due ${row.dueDate}. Check that this isn't the same one again.`,
+    })
+  } else if (Math.abs(already + waiting - expected) > ROUNDING) {
     out.warnings.push({
       key: ['sum', row.dueDate, already, waiting, expected].join('|'),
       text: `${fmtUsd(already)} of the rent due ${row.dueDate} already went out and ${fmtUsd(waiting)} is waiting, but ${fmtUsd(expected)} is due that day. Check who still owes what.`,

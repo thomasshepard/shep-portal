@@ -176,7 +176,9 @@ export class FakeStripe {
       }),
       retrieve: async id => {
         self.calls.push('invoices.retrieve')
-        return { ...self.invoices_.get(id) }
+        const inv = self.invoices_.get(id)
+        if (!inv) { const e = new Error(`No such invoice: '${id}'`); e.statusCode = 404; throw e }
+        return { ...inv }
       },
       finalizeInvoice: async id => {
         self.calls.push('invoices.finalizeInvoice')
