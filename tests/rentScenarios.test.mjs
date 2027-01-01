@@ -111,6 +111,7 @@ function send(w, runKeys, today, { data } = {}) {
       },
       createRecord: (t, f) => w.at.createRecord(t, f),
       updateRecord: (t, id, f) => w.at.updateRecord(t, id, f),
+      invoicesBetween: (from, to) => w.at.invoicesBetween(from, to),
     },
     nowMs: () => Date.parse(`${today}T15:00:00Z`),
   })

@@ -16,6 +16,7 @@ Cases marked **phase 2** need code that isn't built yet. They are in the test fi
 | T1 | Send and pay with the Stripe test bank account; row goes open, processing, paid, with amount and date paid | Works | Yes | Steps 5 to 7 |
 | T1 | Late or repeated Stripe events never move a paid row backwards | Works | Yes | No |
 | T2 | Same Run Key sent twice makes nothing new (second press, same key twice in one send, two tabs with Stripe search lagging) | Works | Yes | Step 8 |
+| T2 | The same month's rent goes out once when a lease moves between lease billing and billing rows, a row is replaced or edited, the due day moves, or two sends run together; a voided invoice, the other payer's share and the next month still go out | Works | Yes (`rentDoubleBilling.test.mjs`) | No |
 | T2 | Two tabs sending at once leave one Airtable row | **Small gap**: Stripe still has one invoice, but the second tab adds a second Lease Invoice row. One tab is safe (Send is disabled while sending) | todo | No |
 | T2 | A send that stopped after Stripe finalized the invoice can be finished in the portal | **Small gap**: the row waits under Open invoices as `draft` with the reason; press Send on that invoice in Stripe | todo | No |
 | T3 | Failed ACH payment marks the row `failed`; paying again from the same link goes processing then paid | Works | Yes | Step 6 |

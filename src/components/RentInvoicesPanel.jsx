@@ -127,7 +127,7 @@ export default function RentInvoicesPanel() {
     try {
       const chosen = preview.rows.filter(r => selected.has(r.runKey))
       const expected = Object.fromEntries(chosen.map(r => [r.runKey, r.cents]))
-      const res = await sendRentInvoices(chosen.map(r => r.runKey), expected)
+      const res = await sendRentInvoices(chosen.map(r => r.runKey), expected, chosen.flatMap(r => (r.warnings || []).map(w => w.key)))
       setResults(res.results.map(r => ({ ...r, address: chosen.find(c => c.runKey === r.runKey)?.address || r.runKey })))
       const okCount = res.results.filter(r => r.ok).length
       if (okCount > 0) {
@@ -225,12 +225,15 @@ export default function RentInvoicesPanel() {
                           ))}
                         </div>
                       )}
+                      {row.warnings?.map(w => (
+                        <p key={w.key} className="text-xs text-amber-700">{w.text}</p>
+                      ))}
                       {row.resumeDraftId && (
                         <p className="text-xs text-gray-400 mt-1">
                           An earlier send stopped; sending again reuses its draft
                         </p>
                       )}
-                      {!row.problems?.length && !row.resumeDraftId && (
+                      {!row.problems?.length && !row.warnings?.length && !row.resumeDraftId && (
                         <span className="text-xs text-gray-400">—</span>
                       )}
                     </td>
@@ -265,6 +268,9 @@ export default function RentInvoicesPanel() {
                           <span className="font-medium">{accounts.join(', ') || '—'}</span>
                           . Stripe emails each tenant a pay link.
                         </p>
+                        {chosen.filter(r => r.warnings?.length > 0).map(r => (
+                          <p key={r.runKey} className="text-sm text-amber-800">{r.address}, {r.payerName}: {r.warnings.map(w => w.text).join(' ')}</p>
+                        ))}
                         <div className="flex gap-2">
                           <button
                             onClick={handleConfirmSend}
