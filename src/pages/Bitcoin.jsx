@@ -2,6 +2,10 @@ import { useState, useEffect, useCallback } from 'react'
 import { RefreshCw, ChevronDown, ChevronUp, Check, Copy, X, Pencil } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { fetchAllRecords, createRecord, updateRecord, deleteRecord, fmtCurrency, fmtDate, BTC_BASE_ID } from '../lib/airtable'
+import {
+  PAYEES, PAYEE_KEYS, DEFAULT_PAYEE, ADDRESS_TABLE, TRANSFER_READ, payeeByType, payeeView,
+  newTransfer, transferToForm, editedTransfer, transferFeed, transferStats,
+} from '../lib/btcPayees'
 
 const safeStr = (val, fallback = '') => (val == null ? fallback : String(val))
 const safeNum = (val) => (typeof val === 'number' ? val : parseFloat(val) || 0)
@@ -9,7 +13,6 @@ const safeNum = (val) => (typeof val === 'number' ? val : parseFloat(val) || 0)
 // Table IDs
 const RH_SHEP_TBL      = 'tblNY2hBqThOmNRky'
 const BTC_PURCHASE_TBL = 'tblAmFoRWXRLjNPHj'
-const LC_JANINE_TBL    = 'tblz9xROlto0R2xCz'
 const LC_RH_TBL        = 'tblK0E5G4wGQO6Yu1'
 const RH_PURCHASES_TBL = 'tblg0eLNtJQPtikRb'
 
@@ -35,16 +38,6 @@ const BPF = {
   feeSats:          'fld6qT48fb9XGixuB',
   feeUSDManual:     'fldIZPUik2zykn1JV',
   lcToRH:           'fldXH5teRIsMiZwwW',
-}
-
-const LCJF = {
-  date:            'fldezoIxNO07cStc6',
-  btc:             'fldgucypKQpoieHU2',
-  price:           'fld4Ql8993mh046pG',
-  feeSats:         'fldzNLiszLvOJMUlR',
-  feeUSDManual:    'fld2uk44yKHr6Iua7',
-  conversionRate:  'fldzmqK9CBG8gi0y1',
-  conversionPesos: 'fldGRkvgWyROiktEn',
 }
 
 const LCRHF = {
@@ -73,18 +66,14 @@ const BP_READ = {
   price:            'Bitcoin in USD',
 }
 
-const LCJ_READ = {
-  date:  'Date',
-  btc:   'BTC',
-  price: 'BTC Price in USD',
-}
-
 const LCRH_READ = {
   date:   'Date',
   amount: 'Amount',
 }
 
 const JANINE_ADDRESS = '1Kdq7Wz8deiQyFSp4oKuaigF3JR1tmZZcC'
+// Angel's address is read from Airtable (ADDRESS_TABLE). Don't add another one here: this repo is public.
+const BUILT_IN_ADDRESSES = { janine: JANINE_ADDRESS }
 const today  = () => new Date().toISOString().split('T')[0]
 const fmtBTC = (val) => safeNum(val).toFixed(8) + ' BTC'
 const fmtUSD = (val) => fmtCurrency(val)
@@ -94,7 +83,15 @@ const INPUT_REQUIRED = 'w-full px-3 py-1.5 bg-slate-700 border-l-2 border-l-yell
 const LABEL          = 'block text-xs text-slate-400 mb-1'
 const READONLY       = 'w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-sm text-slate-400 italic'
 
-const DOT_COLOR = { rh: 'bg-orange-400', bp: 'bg-blue-400', lcj: 'bg-green-400' }
+// Step 4 only: 16px on phones, so iPhone Safari doesn't zoom in when a box is tapped
+const INPUT_4          = INPUT.replace('text-sm', 'text-base sm:text-sm')
+const INPUT_REQUIRED_4 = INPUT_REQUIRED.replace('text-sm', 'text-base sm:text-sm')
+
+const DOT_COLOR = {
+  rh: 'bg-orange-400',
+  bp: 'bg-blue-400',
+  ...Object.fromEntries(PAYEE_KEYS.map(k => [PAYEES[k].type, PAYEES[k].dot])),
+}
 
 // ── Shared small components ───────────────────────────────────────────────────
 
@@ -177,7 +174,7 @@ function RecentActivityPanel({ feed, btcPrice, onEdit }) {
       >
         <div>
           <div className="font-semibold text-white text-sm text-left">Recent Activity</div>
-          <div className="text-xs text-slate-400 text-left">Tap any row to edit · last 30 records</div>
+          <div className="text-xs text-slate-400 text-left">Tap any row to edit · latest 10 of each kind</div>
         </div>
         <ChevronDown
           className={`w-4 h-4 text-slate-400 transition-transform md:hidden ${open ? 'rotate-180' : ''}`}
@@ -198,6 +195,7 @@ function RecentActivityPanel({ feed, btcPrice, onEdit }) {
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-medium text-white">{item.label}</div>
                 <div className="text-xs text-slate-400">{fmtDate(item.date)}</div>
+                {item.note && <div className="text-xs text-slate-500 truncate">{item.note}</div>}
               </div>
               <div className="text-right flex-shrink-0">
                 <div className="text-xs font-medium text-white">{item.btc.toFixed(8)} BTC</div>
@@ -221,6 +219,7 @@ function EditModal({ record, onClose, onSaved }) {
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const payee = payeeByType(record.type)
 
   useEffect(() => {
     const f = record.fields
@@ -241,15 +240,8 @@ function EditModal({ record, onClose, onSaved }) {
         feeSats:     safeStr(f['Fee (SATS)']),
         feeUSD:      safeStr(f['Fee (USD) - manual']),
       })
-    } else if (record.type === 'lcj') {
-      setForm({
-        date:     safeStr(f[LCJ_READ.date]),
-        btc:      safeStr(f[LCJ_READ.btc]),
-        price:    safeStr(f[LCJ_READ.price]),
-        feeSats:  safeStr(f['Fee']),
-        feeUSD:   safeStr(f['Fee in USD - manual']),
-        convRate: safeStr(f['Conversion Rate']),
-      })
+    } else {
+      setForm(transferToForm(record))
     }
   }, [record])
 
@@ -280,15 +272,7 @@ function EditModal({ record, onClose, onSaved }) {
         ...(form.feeUSD  && { [BPF.feeUSDManual]: parseFloat(form.feeUSD) }),
       }
     } else {
-      tableId = LC_JANINE_TBL
-      payload = {
-        [LCJF.date]:  form.date,
-        [LCJF.btc]:   parseFloat(form.btc) || 0,
-        [LCJF.price]: parseFloat(form.price) || 0,
-        ...(form.feeSats  && { [LCJF.feeSats]:       parseInt(form.feeSats, 10) }),
-        ...(form.feeUSD   && { [LCJF.feeUSDManual]:  parseFloat(form.feeUSD) }),
-        ...(form.convRate && { [LCJF.conversionRate]: parseFloat(form.convRate) }),
-      }
+      ({ tableId, fields: payload } = editedTransfer(payee.key, form))
     }
     const { error } = await updateRecord(tableId, record.id, payload, BTC_BASE_ID)
     setSaving(false)
@@ -303,7 +287,7 @@ function EditModal({ record, onClose, onSaved }) {
     const tableId =
       record.type === 'rh' ? RH_SHEP_TBL :
       record.type === 'bp' ? BTC_PURCHASE_TBL :
-      LC_JANINE_TBL
+      payee.tableId
     const { error } = await deleteRecord(tableId, record.id, BTC_BASE_ID)
     setDeleting(false)
     if (error) { toast.error(error); return }
@@ -316,14 +300,14 @@ function EditModal({ record, onClose, onSaved }) {
   const INP_REQ = 'w-full px-3 py-1.5 bg-slate-700 border-l-2 border-l-yellow-400 border-y border-r border-slate-600 rounded text-sm text-white focus:outline-none'
   const RO      = 'w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-sm text-slate-400 italic'
 
-  const titles = { rh: 'Edit RH → Shepard', bp: 'Edit Shep → LCWallet1', lcj: 'Edit LC → Janine' }
+  const title = payee ? `Edit LC → ${payee.name}` : { rh: 'Edit RH → Shepard', bp: 'Edit Shep → LCWallet1' }[record.type]
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
       <div className="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
 
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-700">
-          <h2 className="font-semibold text-white text-sm">{titles[record.type]}</h2>
+          <h2 className="font-semibold text-white text-sm">{title}</h2>
           <button onClick={onClose} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
         </div>
 
@@ -375,7 +359,7 @@ function EditModal({ record, onClose, onSaved }) {
             </div>
           </>}
 
-          {record.type === 'lcj' && <>
+          {payee && <>
             <div className="grid grid-cols-2 gap-3">
               <div><label className={LBL}>Date</label>
                 <input type="date" className={INP_REQ} value={form.date || ''} onChange={set('date')} /></div>
@@ -396,6 +380,10 @@ function EditModal({ record, onClose, onSaved }) {
             </div>
             <div><label className={LBL}>Conversion Rate (optional)</label>
               <input type="text" className={INP} value={form.convRate || ''} onChange={set('convRate')} placeholder="e.g. 19.85 pesos per USD" /></div>
+            {payee.fields.note && (
+              <div><label className={LBL}>Note</label>
+                <input type="text" className={INP} value={form.note || ''} onChange={set('note')} /></div>
+            )}
           </>}
 
         </div>
@@ -444,19 +432,22 @@ export default function Bitcoin() {
 
   const [rhRecords, setRhRecords] = useState([])
   const [bpRecords, setBpRecords] = useState([])
-  const [lcjRecords, setLcjRecords] = useState([])
+  const [transfers, setTransfers] = useState({}) // step 4 payments, by payee key
+  const [savedAddresses, setSavedAddresses] = useState(null)
   const [lcrRecords, setLcrRecords] = useState([])
   const [loading, setLoading] = useState(true)
 
   const [achOpen, setAchOpen] = useState(false)
-  const [copiedAddress, setCopiedAddress] = useState(false)
-  const [saved, setSaved] = useState({ step1: false, step2: false, step3: false, step4: false })
+  const [payeeKey, setPayeeKey] = useState(DEFAULT_PAYEE)
+  const [justCopied, setJustCopied] = useState(null) // payee key, for two seconds after a copy
+  const [lastCopied, setLastCopied] = useState(null) // payee key
+  const [saved, setSaved] = useState({ step1: false, step2: false, step3: false, step4: null }) // step4: payee key
   const [editRecord, setEditRecord] = useState(null)
 
   const [s1, setS1] = useState({ date: today(), usd: '', btcReceived: '', price: '', notes: '' })
   const [s2, setS2] = useState({ date: today(), btc: '', price: '', fee: '', feeUSD: '' })
   const [s3, setS3] = useState({ bankDate: today(), settledDate: today(), btc: '', price: '', feeSats: '', feeUSD: '', achLink: '' })
-  const [s4, setS4] = useState({ date: today(), btc: '', price: '', feeSats: '', feeUSD: '', convRate: '' })
+  const [s4, setS4] = useState({ date: today(), btc: '', price: '', feeSats: '', feeUSD: '', convRate: '', note: '' })
   const [ach, setAch] = useState({ date: today(), amount: '' })
 
   const [saving1, setSaving1] = useState(false)
@@ -486,15 +477,21 @@ export default function Bitcoin() {
 
   const loadData = useCallback(async () => {
     setLoading(true)
-    const [rh, bp, lcj, lcr] = await Promise.all([
+    const [rh, bp, lcr, addresses, ...paid] = await Promise.all([
       fetchAllRecords(RH_SHEP_TBL,      { sort: { field: 'BTC Settled Date',   direction: 'desc' } }, BTC_BASE_ID),
       fetchAllRecords(BTC_PURCHASE_TBL,  { sort: { field: 'Bank Transfer Date', direction: 'desc' } }, BTC_BASE_ID),
-      fetchAllRecords(LC_JANINE_TBL,     { sort: { field: 'Date',               direction: 'desc' } }, BTC_BASE_ID),
       fetchAllRecords(LC_RH_TBL,         { sort: { field: 'Date',               direction: 'desc' } }, BTC_BASE_ID),
+      fetchAllRecords(ADDRESS_TABLE,     {}, BTC_BASE_ID),
+      ...PAYEE_KEYS.map(k =>
+        fetchAllRecords(PAYEES[k].tableId, { sort: { field: TRANSFER_READ.date, direction: 'desc' } }, BTC_BASE_ID)),
     ])
     setRhRecords(rh.data || [])
     setBpRecords(bp.data || [])
-    setLcjRecords(lcj.data || [])
+    setTransfers(Object.fromEntries(PAYEE_KEYS.map((k, i) => [k, paid[i].data || []])))
+    PAYEE_KEYS.forEach((k, i) => {
+      if (paid[i].error) toast.error(`Couldn't load ${PAYEES[k].name}'s payments, so the LCWallet1 balance is off`)
+    })
+    setSavedAddresses(addresses)
     setLcrRecords(lcr.data || [])
     setLoading(false)
   }, [])
@@ -509,12 +506,10 @@ export default function Bitcoin() {
     rhRecords.reduce((s, r) => s + safeNum(r.fields[RH_READ.btc]), 0) -
     bpRecords.reduce((s, r) => s + safeNum(r.fields[BP_READ.btc]), 0)
 
-  const lcWallet =
-    bpRecords.reduce((s, r) => s + safeNum(r.fields[BP_READ.btc]), 0) -
-    lcjRecords.reduce((s, r) => s + safeNum(r.fields[LCJ_READ.btc]), 0)
+  const { people: paidPeople, last: lastTransfer, total: totalPaid } = transferStats(transfers)
+  const lcWallet = bpRecords.reduce((s, r) => s + safeNum(r.fields[BP_READ.btc]), 0) - totalPaid
 
-  const totalJanine  = lcjRecords.reduce((s, r) => s + safeNum(r.fields[LCJ_READ.btc]), 0)
-  const lastTransfer = lcjRecords[0] || null
+  const view = payeeView(payeeKey, { builtIn: BUILT_IN_ADDRESSES, saved: savedAddresses, lastCopied })
 
   // Activity feed — top 10 per table
   const feed = [
@@ -534,25 +529,25 @@ export default function Bitcoin() {
       btc:    safeNum(r.fields[BP_READ.btc]),
       fields: r.fields,
     })),
-    ...lcjRecords.slice(0, 10).map(r => ({
-      type:   'lcj',
-      label:  'LC → Janine',
-      id:     r.id,
-      date:   safeStr(r.fields[LCJ_READ.date]),
-      btc:    safeNum(r.fields[LCJ_READ.btc]),
-      fields: r.fields,
-    })),
-  ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30)
+    ...transferFeed(transfers),
+  ].sort((a, b) => b.date.localeCompare(a.date))
 
   const s2USD   = safeNum(s2.btc) * safeNum(s2.price)
   const s3USD   = safeNum(s3.btc) * safeNum(s3.price)
   const s4USD   = safeNum(s4.btc) * safeNum(s4.price)
   const s4Pesos = s4.convRate ? s4USD * safeNum(s4.convRate) : 0
 
-  function copyAddress() {
-    navigator.clipboard.writeText(JANINE_ADDRESS)
-    setCopiedAddress(true)
-    setTimeout(() => setCopiedAddress(false), 2000)
+  async function copyAddress({ key, name, address }) {
+    if (!address) return
+    try {
+      await navigator.clipboard.writeText(address)
+    } catch {
+      toast.error(`Couldn't copy ${name}'s address. Press and hold the address to copy it.`)
+      return
+    }
+    setLastCopied(key)
+    setJustCopied(key)
+    setTimeout(() => setJustCopied(k => (k === key ? null : k)), 2000)
   }
 
   function liveBtn(disabled) {
@@ -633,21 +628,13 @@ export default function Bitcoin() {
   async function saveStep4() {
     if (!s4.date || !s4.btc || !s4.price) { toast.error('Date, BTC amount, and price required'); return }
     setSaving4(true)
-    const payload = {
-      [LCJF.date]:  s4.date,
-      [LCJF.btc]:   parseFloat(s4.btc),
-      [LCJF.price]: parseFloat(s4.price),
-      ...(s4.feeSats  && { [LCJF.feeSats]:        parseInt(s4.feeSats, 10) }),
-      ...(s4.feeUSD   && { [LCJF.feeUSDManual]:    parseFloat(s4.feeUSD) }),
-      ...(s4.convRate && { [LCJF.conversionRate]:   parseFloat(s4.convRate) }),
-      ...(s4.convRate && s4USD > 0 && { [LCJF.conversionPesos]: s4Pesos }),
-    }
-    const { error } = await createRecord(LC_JANINE_TBL, payload, BTC_BASE_ID)
+    const { tableId, fields } = newTransfer(payeeKey, s4)
+    const { error } = await createRecord(tableId, fields, BTC_BASE_ID)
     setSaving4(false)
     if (error) { toast.error(error); return }
-    toast.success('LC → Janine recorded')
-    setSaved(p => ({ ...p, step4: true }))
-    setS4({ date: today(), btc: '', price: s4.price, feeSats: '', feeUSD: '', convRate: '' })
+    toast.success(view.savedToast)
+    setSaved(p => ({ ...p, step4: payeeKey }))
+    setS4({ date: today(), btc: '', price: s4.price, feeSats: '', feeUSD: '', convRate: '', note: '' })
     loadData()
   }
 
@@ -673,7 +660,7 @@ export default function Bitcoin() {
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 mb-4">
           <div>
             <h1 className="text-2xl font-bold text-white">Bitcoin Tracker</h1>
-            <p className="text-slate-400 text-sm mt-1">Weekly workflow — RH buy → Shep Wallet → LCWallet1 → Janine</p>
+            <p className="text-slate-400 text-sm mt-1">Weekly workflow — RH buy → Shep Wallet → LCWallet1 → {view.name}</p>
           </div>
           <div className="flex items-center gap-3 bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 self-start">
             <div>
@@ -713,16 +700,21 @@ export default function Bitcoin() {
               usd={btcPrice != null ? lcWallet * btcPrice : null}
             />
             <div className="bg-slate-800 border border-slate-700 rounded-xl p-4">
-              <div className="text-xs text-slate-400 mb-1">Total sent to Janine</div>
-              <div className="text-base font-bold text-green-400">{fmtBTC(totalJanine)}</div>
-              <div className="text-xs text-slate-500 mt-0.5">{lcjRecords.length} transfer{lcjRecords.length !== 1 ? 's' : ''}</div>
+              <div className="text-xs text-slate-400 mb-1">Total sent</div>
+              {paidPeople.map(p => (
+                <div key={p.key} className="mt-1">
+                  <div className="text-sm font-bold text-green-400">{fmtBTC(p.btc)}</div>
+                  <div className="text-xs text-slate-400">{p.name} · {p.count} transfer{p.count !== 1 ? 's' : ''}</div>
+                </div>
+              ))}
             </div>
             <div className="bg-slate-800 border border-slate-700 rounded-xl p-4">
               <div className="text-xs text-slate-400 mb-1">Last transfer</div>
               {lastTransfer ? (
                 <>
-                  <div className="text-sm font-semibold text-white">{fmtDate(safeStr(lastTransfer.fields[LCJ_READ.date]))}</div>
-                  <div className="text-xs text-slate-400 mt-0.5">{fmtBTC(lastTransfer.fields[LCJ_READ.btc])}</div>
+                  <div className="text-sm font-semibold text-white">{fmtDate(lastTransfer.date)}</div>
+                  <div className="text-xs text-slate-400 mt-0.5">{fmtBTC(lastTransfer.btc)}</div>
+                  <div className="text-xs text-slate-400 mt-0.5">to {lastTransfer.name}</div>
                 </>
               ) : (
                 <div className="text-sm text-slate-500">—</div>
@@ -838,51 +830,78 @@ export default function Bitcoin() {
               <SaveButton onClick={saveStep3} saving={saving3} label="Save Shep → LCWallet1 record" />
             </StepCard>
 
-            {/* Step 4 — LC → Janine */}
-            <StepCard step={4} title="LCWallet1 → Janine" subtitle="Record BTC transfer to Janine's external wallet" done={saved.step4}>
-              {/* Wallet path with copy button */}
-              <div className="flex items-center gap-2 text-xs mb-4 p-2 bg-slate-700/50 rounded-lg">
-                <span className="text-slate-300 font-medium">LC Wallet1-sparrow</span>
-                <span className="text-slate-500">→</span>
-                <span className="text-slate-300 font-medium">Janine's wallet</span>
+            {/* Step 4 — LC → whoever is picked. Names and address all come from `view`. */}
+            <StepCard step={4} title={view.title} subtitle={view.subtitle} done={saved.step4 === payeeKey}>
+              <div className="grid grid-cols-2 gap-1 p-1 mb-3 bg-slate-900 rounded-lg" role="group" aria-label="Who to pay">
+                {PAYEE_KEYS.map(k => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setPayeeKey(k)}
+                    disabled={saving4}
+                    aria-pressed={payeeKey === k}
+                    className={`min-h-[44px] rounded-md text-sm font-medium transition-colors disabled:opacity-50 ${
+                      payeeKey === k ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    Pay {PAYEES[k].name}
+                  </button>
+                ))}
+              </div>
+
+              <div className="text-xs mb-4 p-3 bg-slate-700/50 rounded-lg">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-300 font-medium">LC Wallet1-sparrow</span>
+                  <span className="text-slate-500">→</span>
+                  <span className="text-slate-300 font-medium">{view.walletLabel}</span>
+                </div>
+                {view.canCopy
+                  ? <div className="mt-2 font-mono text-slate-300 break-all select-all">{view.address}</div>
+                  : <div className="mt-2 text-sm font-medium text-amber-300" role="status">{view.message}</div>}
                 <button
-                  onClick={copyAddress}
-                  className={`ml-auto flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors ${
-                    copiedAddress
+                  type="button"
+                  onClick={() => copyAddress(view)}
+                  disabled={!view.canCopy}
+                  className={`w-full min-h-[44px] mt-2 flex items-center justify-center gap-1.5 px-3 rounded text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                    justCopied === view.key
                       ? 'bg-green-700 text-green-200'
                       : 'bg-slate-600 hover:bg-slate-500 text-slate-300'
                   }`}
-                  title={JANINE_ADDRESS}
                 >
-                  {copiedAddress
-                    ? <><Check className="w-3 h-3" /> Copied!</>
-                    : <><Copy className="w-3 h-3" /> Copy address</>}
+                  {justCopied === view.key
+                    ? <><Check className="w-4 h-4" /> {view.copiedLabel}</>
+                    : <><Copy className="w-4 h-4" /> {view.copyLabel}</>}
                 </button>
+                {view.clipboardWarning && (
+                  <div className="mt-2 text-sm text-amber-300" role="status">{view.clipboardWarning}</div>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <FormField label="Date">
-                  <input type="date" className={INPUT_REQUIRED} value={s4.date} onChange={e => setS4(f => ({ ...f, date: e.target.value }))} />
+                  <input type="date" className={INPUT_REQUIRED_4} value={s4.date} onChange={e => setS4(f => ({ ...f, date: e.target.value }))} />
                 </FormField>
                 <FormField label="BTC amount">
-                  <input type="number" className={INPUT_REQUIRED} step="0.00000001" placeholder="0.00000000" value={s4.btc} onChange={e => setS4(f => ({ ...f, btc: e.target.value }))} />
+                  <input type="number" className={INPUT_REQUIRED_4} step="0.00000001" placeholder="0.00000000" value={s4.btc} onChange={e => setS4(f => ({ ...f, btc: e.target.value }))} />
                 </FormField>
-                <FormField label="BTC Price (Coinbase)">
-                  <div className="flex gap-1.5">
-                    <input type="number" className={INPUT_REQUIRED} placeholder="95840" value={s4.price} onChange={e => setS4(f => ({ ...f, price: e.target.value }))} />
-                    {liveBtn(priceLoading)}
-                  </div>
-                </FormField>
+                <div className="col-span-2 sm:col-span-1">
+                  <FormField label="BTC Price (Coinbase)">
+                    <div className="flex gap-1.5">
+                      <input type="number" className={INPUT_REQUIRED_4} placeholder="95840" value={s4.price} onChange={e => setS4(f => ({ ...f, price: e.target.value }))} />
+                      {liveBtn(priceLoading)}
+                    </div>
+                  </FormField>
+                </div>
                 <FormField label="Amount USD">
                   <div className={READONLY}>{s4.btc && s4.price ? fmtUSD(s4USD) : '—'}</div>
                 </FormField>
                 <FormField label="Fee (SATS)" hint="Enter in satoshis">
-                  <input type="number" className={INPUT_REQUIRED} placeholder="431" value={s4.feeSats} onChange={e => setS4(f => ({ ...f, feeSats: e.target.value }))} />
+                  <input type="number" className={INPUT_REQUIRED_4} placeholder="431" value={s4.feeSats} onChange={e => setS4(f => ({ ...f, feeSats: e.target.value }))} />
                 </FormField>
                 <FormField label="Fee USD (manual)">
-                  <input type="number" className={INPUT} step="0.01" placeholder="Optional" value={s4.feeUSD} onChange={e => setS4(f => ({ ...f, feeUSD: e.target.value }))} />
+                  <input type="number" className={INPUT_4} step="0.01" placeholder="Optional" value={s4.feeUSD} onChange={e => setS4(f => ({ ...f, feeUSD: e.target.value }))} />
                 </FormField>
                 <FormField label="Conversion Rate (optional)">
-                  <input type="number" className={INPUT} step="0.01" placeholder="e.g. 19.85 pesos per USD" value={s4.convRate} onChange={e => setS4(f => ({ ...f, convRate: e.target.value }))} />
+                  <input type="number" className={INPUT_4} step="0.01" placeholder="e.g. 19.85 pesos per USD" value={s4.convRate} onChange={e => setS4(f => ({ ...f, convRate: e.target.value }))} />
                 </FormField>
                 <FormField label="Conversion to Pesos">
                   <div className={READONLY}>
@@ -891,8 +910,15 @@ export default function Bitcoin() {
                       : '—'}
                   </div>
                 </FormField>
+                {view.hasNote && (
+                  <div className="col-span-2">
+                    <FormField label="Note (optional)">
+                      <input type="text" className={INPUT_4} value={s4.note} onChange={e => setS4(f => ({ ...f, note: e.target.value }))} />
+                    </FormField>
+                  </div>
+                )}
               </div>
-              <SaveButton onClick={saveStep4} saving={saving4} label="Save LC → Janine record" />
+              <SaveButton onClick={saveStep4} saving={saving4} label={view.saveLabel} />
             </StepCard>
 
             {/* ACH — collapsed by default */}
