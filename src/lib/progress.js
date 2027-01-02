@@ -4,7 +4,9 @@
 import { airtableFetch, PM_BASE_ID, DOCS_BASE_ID } from './airtable.js'
 import { JOB_SEARCH_BASE_ID, JOB_POSTINGS_TABLE, FIELDS as JOB } from './jobSearch.js'
 import { centralDay, centralToday, shiftDate } from './centralDate.js'
-import { CALL_KIND, callKey } from './progressMath.js'
+import { CALL_KIND, MAIN, callKey } from './progressMath.js'
+import { supabase } from './supabase.js'
+import { FIELDS as TASK, TABLE_ID as TASKS_TABLE, dismissLinkedNotification, updateTask } from './tasks.js'
 
 const TASKS_BASE_ID = 'appYVLCn1NVLevdry'
 const FSBO_BASE_ID = 'appNhRIZ8jYPp1Cpr'
@@ -22,8 +24,12 @@ const LOG = {
 const STEP = {
   TEXT: 'fldTn8Dfrq9jpRXfi', GOAL: 'fld5RHL8Qk3E10nlP', WHY: 'fldnpg7Akt4SU43b7', WHEN: 'fldB3pEZEpuslVMV5',
   STATUS: 'fldL7qFutT6HAOMym', DONE_AT: 'fldVYdiBzYgshejjZ', CREATED_BY: 'fldecVMXoBJVzr9gq',
+  LINK: 'fldNECJm6EYz8Mm4S', BEST_TIME: 'fldrhiL1tnf0JHeNI',
 }
-const GOAL = { MEASURE: 'fldXh8TpEzh67hZey', TARGET: 'fldXhzEFz8es0jXwu', PER: 'fldnSPQ6FFhsdpQaQ', DUE: 'fldhaYlsvj2x2KHUU' }
+const GOAL = {
+  MEASURE: 'fldXh8TpEzh67hZey', TARGET: 'fldXhzEFz8es0jXwu', PER: 'fldnSPQ6FFhsdpQaQ', DUE: 'fldhaYlsvj2x2KHUU',
+  SET_BY: 'fldHeu3K5GsZqvlj1', ACTIVE_FROM: 'fldHS8gCphV7LI1jD',
+}
 
 const TOUR = { WHEN: 'fldszCK9zEc9150Tp', STATUS: 'fldXPXu5qVwryHBtG' }
 const LEASE = {
@@ -96,20 +102,41 @@ const toStep = (r) => ({
   when: str(r.fields[STEP.WHEN]),
   status: str(r.fields[STEP.STATUS]),
   doneAt: str(r.fields[STEP.DONE_AT]),
+  createdBy: str(r.fields[STEP.CREATED_BY]),
+  link: str(r.fields[STEP.LINK]),
+  bestTime: str(r.fields[STEP.BEST_TIME]),
+})
+
+const toTarget = (r) => ({
+  id: r.id, created: str(r.createdTime), measure: str(r.fields[GOAL.MEASURE]), target: num(r.fields[GOAL.TARGET]),
+  per: str(r.fields[GOAL.PER]), due: str(r.fields[GOAL.DUE]), activeFrom: str(r.fields[GOAL.ACTIVE_FROM]),
 })
 
 const since = (days) => shiftDate(centralToday(), -days)
 
 /** One reader per source, so a failure in one leaves the others alone. */
 export const SOURCES = {
+  // Open and suggested steps, plus the finished ones the four week view needs.
   steps: async () => (await list(TASKS_BASE_ID, STEPS_TABLE, Object.values(STEP),
-    `OR({${STEP.STATUS}}="Open", {${STEP.STATUS}}="Suggested", IS_AFTER({${STEP.DONE_AT}}, "${since(3)}"))`)).map(toStep),
+    `OR({${STEP.STATUS}}="Open", {${STEP.STATUS}}="Suggested", IS_AFTER({${STEP.DONE_AT}}, "${since(29)}"))`)).map(toStep),
 
   log: async () => (await list(TASKS_BASE_ID, LOG_TABLE, Object.values(LOG))).map(toLogRow),
 
-  targets: async () => (await list(TASKS_BASE_ID, GOALS_TABLE, Object.values(GOAL))).map((r) => ({
-    id: r.id, measure: str(r.fields[GOAL.MEASURE]), target: r.fields[GOAL.TARGET], per: str(r.fields[GOAL.PER]), due: str(r.fields[GOAL.DUE]),
-  })).filter((g) => g.measure),
+  targets: async () => (await list(TASKS_BASE_ID, GOALS_TABLE, Object.values(GOAL))).map(toTarget).filter((g) => g.measure),
+
+  // Unfinished tasks due by tomorrow, for the same user ID the Tasks page uses. Tomorrow
+  // is in so the list is still right after midnight; the page picks out today's.
+  tasks: async () => {
+    const { data } = await supabase.auth.getSession()
+    const userId = data?.session?.user?.id
+    if (!userId) throw new Error('Not signed in')
+    return (await list(TASKS_BASE_ID, TASKS_TABLE, [TASK.TITLE, TASK.STATUS, TASK.DUE_DATE, TASK.SOURCE_KEY],
+      `AND({${TASK.USER_ID}}="${userId}", {${TASK.STATUS}}!="Done", NOT({${TASK.DUE_DATE}}=BLANK()), IS_BEFORE({${TASK.DUE_DATE}}, "${shiftDate(centralToday(), 2)}"))`))
+      .map((r) => ({
+        id: r.id, title: str(r.fields[TASK.TITLE]), status: str(r.fields[TASK.STATUS]),
+        due: str(r.fields[TASK.DUE_DATE]), sourceKey: str(r.fields[TASK.SOURCE_KEY]),
+      }))
+  },
 
   // The three names behind the venture buttons live in Airtable, not in this public repo.
   partners: async () => {
@@ -120,10 +147,10 @@ export const SOURCES = {
     return names
   },
 
-  // Dates only. Nothing about the renter is asked for.
+  // Times only. Nothing about the renter is asked for.
   tours: async () => (await list(PM_BASE_ID, 'tblcUBwyCHhyYzUEC', Object.values(TOUR), `IS_AFTER({${TOUR.WHEN}}, "${since(180)}")`))
     .filter((r) => ['Scheduled', 'Showed'].includes(str(r.fields[TOUR.STATUS])))
-    .map((r) => centralDay(r.fields[TOUR.WHEN])).filter(Boolean),
+    .map((r) => str(r.fields[TOUR.WHEN])).filter((t) => centralDay(t)),
 
   runs: async () => (await list(FSBO_BASE_ID, 'tbleqCrS8Agjmv7pe', [RUN_DATE], `NOT({${RUN_DATE}}=BLANK())`))
     .map((r) => str(r.fields[RUN_DATE])).filter(Boolean),
@@ -170,10 +197,10 @@ export const SOURCES = {
     })),
 }
 
-/** The sources behind the score, the streak and the weekly lines. The Dashboard card reads only these. */
-export const CARD_SOURCES = ['steps', 'log', 'tours', 'runs', 'applications']
+/** The sources behind the steps, the score, the streak and the weekly lines. The Dashboard card reads only these. */
+export const CARD_SOURCES = ['steps', 'log', 'tours', 'runs', 'applications', 'targets']
 /** The sources that decide whether a goal moved on a day. */
-export const MOVE_SOURCES = ['log', 'tours', 'runs', 'applications']
+export const MOVE_SOURCES = ['steps', 'log', 'tours', 'runs', 'applications']
 export const PAGE_SOURCES = Object.keys(SOURCES)
 
 // ── Writes ──────────────────────────────────────────────────────────────────
@@ -214,17 +241,40 @@ export async function addCallRow(call, goal) {
   }))
 }
 
-export async function addStep({ goal, text, why, when }) {
+/** A step Thomas typed. Status, day and maker go in one write, so the night update leaves it alone. */
+export async function addStep({ goal, text, when }) {
   return toStep(await create(STEPS_TABLE, {
-    [STEP.TEXT]: text, [STEP.GOAL]: goal, [STEP.STATUS]: 'Open', [STEP.CREATED_BY]: 'thomas',
-    ...(why ? { [STEP.WHY]: why } : {}),
-    ...(when ? { [STEP.WHEN]: when } : {}),
+    [STEP.TEXT]: text, [STEP.GOAL]: goal, [STEP.STATUS]: 'Open', [STEP.WHEN]: when, [STEP.CREATED_BY]: 'thomas',
   }))
 }
 
-/** Move a step to Open, Done or Dropped. Returns the changed fields for local state. */
-export async function setStepStatus(id, status) {
-  const doneAt = status === 'Done' ? new Date().toISOString() : null
-  await patch(STEPS_TABLE, id, { [STEP.STATUS]: status, [STEP.DONE_AT]: doneAt })
-  return { status, doneAt: doneAt ?? '' }
+const STEP_WRITES = { text: STEP.TEXT, status: STEP.STATUS, when: STEP.WHEN, createdBy: STEP.CREATED_BY, doneAt: STEP.DONE_AT }
+
+/** Changes many steps in one write: [{ id, change: { text, status, when, createdBy, doneAt } }]. '' clears a field. */
+export async function changeSteps(list) {
+  await request(url(TASKS_BASE_ID, STEPS_TABLE), {
+    method: 'PATCH',
+    body: JSON.stringify({
+      records: list.map(({ id, change }) => ({
+        id, fields: Object.fromEntries(Object.entries(change).map(([k, v]) => [STEP_WRITES[k], v || null])),
+      })),
+    }),
+  })
+}
+
+/** Saves a goal's weekly target on its own row, or makes that row the first time. A target of 0 means none. */
+export async function saveTarget({ goal, row, target, activeFrom }) {
+  const fields = { [GOAL.TARGET]: target || null, [GOAL.SET_BY]: 'thomas', [GOAL.ACTIVE_FROM]: activeFrom || null }
+  if (row) {
+    await patch(GOALS_TABLE, row.id, fields)
+    return { ...row, target, activeFrom }
+  }
+  return toTarget(await create(GOALS_TABLE, { ...fields, [GOAL.MEASURE]: MAIN[goal].target, [GOAL.PER]: 'week' }))
+}
+
+/** Same fields the Tasks page writes when a task is ticked. */
+export async function setTaskStatus(task, status) {
+  const done = status === 'Done'
+  await updateTask(task.id, { [TASK.STATUS]: status, [TASK.COMPLETED_AT]: done ? centralToday() : null })
+  if (done && task.sourceKey) dismissLinkedNotification(task.sourceKey).catch(() => {})
 }

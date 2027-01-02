@@ -114,7 +114,7 @@ Properties has a parallel visibility layer for the same reason: non-admin users 
 | `/tasks` | Tasks | ProtectedRoute | Personal task manager (all authenticated users) |
 | `/tasks/:taskId` | Tasks | ProtectedRoute | Task list with a task opened inline |
 | `/tasks/:taskId/full` | TaskDetail | ProtectedRoute | Full-page single task view |
-| `/progress` | Progress | AdminRoute | Daily progress: next steps, streak, daily work per goal, results |
+| `/progress` | Progress | AdminRoute | Daily progress: the one step to do first, the rest of today, tasks due today, this week per goal, then history and results |
 | `/recipes` | Recipes | ProtectedRoute | Household recipe box (Airtable-backed) |
 | `/triage` | Triage | PermRoute(can_view_triage) | Cross-module "what's overdue/stale" queue (properties, LLCs, chickens, tasks) |
 | `/triage/setup` | TriageSetup | AdminRoute | Configure triage rules |
@@ -301,10 +301,15 @@ Frontend: `src/components/ProjectsPanel.jsx` (list + create, plus the Projects/S
 
 ### Daily Progress
 
-`/progress` (`src/pages/Progress.jsx`, admin only) and the progress card at the top of the Dashboard (`src/components/DashboardProgressCard.jsx`) show one next step per goal, how many days in a row a goal moved, the daily work behind each goal, and the results.
+`/progress` (`src/pages/Progress.jsx`, admin only) and the progress card at the top of the Dashboard (`src/components/DashboardProgressCard.jsx`) lead with one step to do first. Below it: the other steps, this week per goal with optional targets, one row of log buttons, and folded sections for history, calls and results.
 
 - **One set of rules**: everything that decides a number is a pure function in `src/lib/progressMath.js` (tests in `tests/progressMath.test.mjs`). Reads and writes are in `src/lib/progress.js`. `src/hooks/useProgress.js` is the single store both screens use, so they can't disagree. Don't compute a count inside a component.
 - **Airtable**: `Progress Log`, `Next Steps` and `Progress Goals` in the Tasks base (`appYVLCn1NVLevdry`). That base is open to people with task access, so `_shared/recordFilters.ts` refuses these three tables to everyone but admins. A new table for this page has to be added there too.
+- **Order of steps** (`planDay`): the step he picked with "Do this first", then steps whose Best Time has come, then late ones, then goal order. A step before its Best Time never leads by itself. Blank or unreadable Best Time means any time. Steps dated after today are held back, and the day after Saturday is Monday (`nextWorkday`).
+- **Step writes**: accepting, typing, changing or moving a step writes Status, When and Created By (`thomas`) in one request (`changeSteps`, `addStep`). The night update relies on Created By to leave his steps alone, so never split that write.
+- **Finished steps** count as moving their goal under their own kind, `step`. They are never added to replies or other work, and a day's shading uses the larger of the two.
+- **Link** opens only through `webLink()` (http and https). **Showings** count once their time has passed, so the tours source returns times, not days.
+- **Weekly targets** live in Progress Goals with Per `week` and the fixed Measure names in `MAIN`. No row, or no number, means no target shows.
 - **Each source fails alone**: a failed read shows "Couldn't read" with the last good time. Missing is not zero, so use "No record yet" when nothing was ever logged.
 - **Call recordings**: ask only for the four fields in `CALL` (`src/lib/progress.js`). The table also holds transcripts and summaries that can carry card and account details. Sorting a call writes to Progress Log with key `call:{Recorded At}`, never to the recordings table.
 - **Dates** are Central days (`src/lib/centralDate.js`). Weeks start Monday. Sundays never add to or break the streak.

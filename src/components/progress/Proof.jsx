@@ -121,28 +121,28 @@ export default function Proof({ progress }) {
             <>
               <Big note={`under contract ${sinceStart}`}>{contracts || 'None'}</Big>
               <p className="text-sm text-slate-500">
-                {offers ? `${offers} offer${offers === 1 ? '' : 's'} sent` : 'No offers on record'}, {total('deals', 'seller_conversation')} seller conversations
+                {offers ? `${offers} offer${offers === 1 ? '' : 's'} sent` : 'No offers on record'}, {total('deals', 'seller_conversation')} seller talks
                 {all.runs?.data ? `, ${total('deals', 'numbers_run')} houses with numbers run` : ''}.
               </p>
             </>
           )
         })}
         <SourceNote source={all.log} onRetry={retry} />
-        <AddButton progress={progress} date={today} goal="deals" kind="contract" label="contract" />
+        <AddButton progress={progress} date={today} goal="deals" kind="contract" label="Add 1 contract" />
       </div>
 
       <div className={card}>
         <h3 className="font-semibold text-slate-900">Job interviews</h3>
         {logged(() => <Big note={all.applications?.data ? `from ${total('jobs', 'application')} applications ${sinceStart}` : sinceStart}>{total('jobs', 'interview') || 'None'}</Big>)}
         <SourceNote source={all.log} onRetry={retry} />
-        <AddButton progress={progress} date={today} goal="jobs" kind="interview" label="interview" />
+        <AddButton progress={progress} date={today} goal="jobs" kind="interview" label="Add 1 interview" />
       </div>
 
       <div className={card}>
         <h3 className="font-semibold text-slate-900">Sparta flip</h3>
         {logged(() => {
           const items = total('sparta', 'work_item')
-          return items ? <Big note={`work list items finished ${sinceStart}`}>{items}</Big> : <p className="text-slate-500">No record yet. It counts the work list items you tap above.</p>
+          return items ? <Big note={`work list items finished ${sinceStart}`}>{items}</Big> : <p className="text-slate-500">No record yet. It counts the work list items you log.</p>
         })}
         <SourceNote source={all.log} onRetry={retry} />
       </div>

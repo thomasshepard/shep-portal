@@ -34,3 +34,22 @@ export function weekStart(ymd) {
 export function dayLabel(ymd, options = { weekday: 'short', month: 'short', day: 'numeric' }) {
   return new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { ...options, timeZone: 'UTC' })
 }
+
+/** Minutes since midnight in Central time. */
+export function centralMinutes(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).formatToParts(date)
+  const part = (type) => Number(parts.find((p) => p.type === type).value)
+  return part('hour') * 60 + part('minute')
+}
+
+/** One moment as the Progress page needs it: the instant, the Central day and the Central minute. */
+export function clockAt(ms) {
+  const date = new Date(ms)
+  return { ms, today: centralToday(date), minutes: centralMinutes(date) }
+}
+
+/** The day after, skipping Sunday (family day): Saturday leads to Monday. */
+export function nextWorkday(ymd) {
+  const next = shiftDate(ymd, 1)
+  return weekdayOf(next) === 0 ? shiftDate(next, 1) : next
+}

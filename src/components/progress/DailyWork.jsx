@@ -1,27 +1,21 @@
-import { useState } from 'react'
-import { AUTO_SOURCE, answeredByWeek, channelSplit, dayLabel, shiftDate, sumBetween, weekStart, weeklyTotals } from '../../lib/progressMath'
-import AddButton from './AddButton'
-import CallSorter from './CallSorter'
+import { AUTO_SOURCE, answeredByWeek, channelSplit, sumBetween, weekStart, weeklyTotals } from '../../lib/progressMath'
 import SourceNote from './SourceNote'
 import WeekBars from './WeekBars'
 
-const card = 'bg-white rounded-xl border border-slate-100 shadow-sm p-4'
-
-// `add` is the word on the Add 1 button. No `add` means the number fills in by itself.
 const GOAL_CARDS = [
   {
-    key: 'rentals', title: 'Rentals', intro: 'Houses fill when renters hear back fast and get a tour.',
+    key: 'rentals', title: 'Rentals', intro: 'Houses fill when renters hear back fast and get a showing.',
     measures: [
       { kind: 'answered', title: 'Renters answered within a day', how: 'Zillow only, as a share of renters who wrote. Calls, texts and Messenger have no reliable times.' },
-      { kind: 'reply', title: 'Replies', add: 'reply', channels: true, how: 'Claude logs Zillow. Texts, Messenger and calls are the ones you logged. Count each person once a day per channel.' },
-      { kind: 'tour', title: 'Tours', add: 'tour', how: 'By tour date, from your tenant list. Add one here only if it is not on that list.' },
+      { kind: 'reply', title: 'Replies', how: 'Claude logs Zillow. Texts, Messenger and calls are the ones you logged. Count each person once a day per channel.' },
+      { kind: 'tour', title: 'Showings', how: 'By showing time, from your tenant list, plus any you logged.' },
     ],
   },
   {
-    key: 'deals', title: 'Deals', intro: 'Every deal starts with a seller conversation, and there is no contract without an offer.',
+    key: 'deals', title: 'Deals', intro: 'Every deal starts with a seller talk, and there is no contract without an offer.',
     measures: [
-      { kind: 'seller_conversation', title: 'Seller conversations', add: 'conversation', channels: true, how: 'You logged these, or Claude did from dated notes. Count each person once a day per channel.' },
-      { kind: 'offer', title: 'Offers sent', add: 'offer', how: 'You tap it.' },
+      { kind: 'seller_conversation', title: 'Seller talks', how: 'You logged these, or Claude did from dated notes. Count each person once a day per channel.' },
+      { kind: 'offer', title: 'Offers sent', how: 'You tap it.' },
       { kind: 'numbers_run', title: 'Houses with numbers run', how: 'Fills in by itself. It gets an offer ready, so it never counts as one.' },
     ],
   },
@@ -29,12 +23,12 @@ const GOAL_CARDS = [
     key: 'jobs', title: 'Jobs', intro: 'More good applications should mean more interviews.',
     measures: [
       { kind: 'application', title: 'Applications sent', how: 'Fills in from your job table.', letters: true },
-      { kind: 'application_followup', title: 'Follow-ups', add: 'follow-up', how: 'You tap it.' },
+      { kind: 'application_followup', title: 'Follow ups', how: 'You tap it.' },
     ],
   },
   {
     key: 'sparta', title: 'Sparta flip', intro: 'The house can be listed once the work list is empty.',
-    measures: [{ kind: 'work_item', title: 'Work list items finished', add: 'item', how: 'Tap it when one is done.' }],
+    measures: [{ kind: 'work_item', title: 'Work list items finished', how: 'Tap it when one is done.' }],
   },
   {
     key: 'ventures', title: 'Ventures', intro: 'Each one only needs one step a week.',
@@ -42,9 +36,9 @@ const GOAL_CARDS = [
   },
 ]
 
-function Measure({ progress, goal, measure, date }) {
+function Measure({ progress, goal, measure }) {
   const { summary: { counts, weeks }, all, today, retry } = progress
-  const { kind, title, add, how } = measure
+  const { kind, title, how } = measure
   const source = all[AUTO_SOURCE[kind] ?? 'log']
   const people = measure.people ? all.partners?.data : null
 
@@ -83,10 +77,6 @@ function Measure({ progress, goal, measure, date }) {
       <SourceNote source={source} onRetry={retry} />
       {measure.letters && all.letters?.data != null && <p className="text-sm text-slate-700">{all.letters.data} letter{all.letters.data === 1 ? ' is' : 's are'} ready to send.</p>}
       <p className="text-sm text-slate-500">{how}</p>
-      {add && <AddButton progress={progress} date={date} goal={goal.key} kind={kind} label={add} channels={measure.channels} />}
-      {measure.people && (people
-        ? <AddButton progress={progress} date={date} goal={goal.key} kind={kind} people={people} />
-        : <SourceNote source={all.partners} onRetry={retry} />)}
     </div>
   )
 }
@@ -100,32 +90,19 @@ function BigNumber({ value, note, split }) {
   )
 }
 
-/** The daily work that leads to results: one card per goal, plus the recorded calls to sort. */
+/** The numbers behind each goal, four weeks at a time. Work is logged in LogRow. */
 export default function DailyWork({ progress }) {
-  const { today } = progress
-  const [yesterday, setYesterday] = useState(false)
-  const date = yesterday ? shiftDate(today, -1) : today
-  const choice = (on) => `min-h-[44px] flex-1 rounded-md px-3 text-sm font-medium ${on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`
-
   return (
-    <>
-      <div className="mt-3 flex max-w-sm rounded-lg bg-slate-200 p-1" role="group" aria-label="Which day your taps count for">
-        <button type="button" aria-pressed={!yesterday} className={choice(!yesterday)} onClick={() => setYesterday(false)}>Log for today</button>
-        <button type="button" aria-pressed={yesterday} className={choice(yesterday)} onClick={() => setYesterday(true)}>For yesterday</button>
-      </div>
-      {yesterday && <p className="mt-2 text-sm text-slate-700">Your taps count for {dayLabel(date)}.</p>}
-      <div className="mt-3 grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-        {GOAL_CARDS.map((goal) => (
-          <div key={goal.key} className={`${card} space-y-3`}>
-            <div>
-              <h3 className="font-semibold text-slate-900">{goal.title}</h3>
-              <p className="text-sm text-slate-500">{goal.intro}</p>
-            </div>
-            {goal.measures.map((m) => <Measure key={m.kind} progress={progress} goal={goal} measure={m} date={date} />)}
+    <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-2">
+      {GOAL_CARDS.map((goal) => (
+        <div key={goal.key} className="space-y-3">
+          <div>
+            <h3 className="font-semibold text-slate-900">{goal.title}</h3>
+            <p className="text-sm text-slate-500">{goal.intro}</p>
           </div>
-        ))}
-        <div className={card}><CallSorter progress={progress} /></div>
-      </div>
-    </>
+          {goal.measures.map((m) => <Measure key={m.kind} progress={progress} goal={goal} measure={m} />)}
+        </div>
+      ))}
+    </div>
   )
 }
