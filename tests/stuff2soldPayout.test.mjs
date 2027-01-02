@@ -3,9 +3,9 @@
 // write can save even though its answer never arrives. All names and prices are made up.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { S2S_BASE_ID, TABLES, ITEM, PAYOUT, createApi } from '../src/lib/stuff2soldBase.js'
+import { S2S_BASE_ID, TABLES, ITEM, PAYOUT, OWN_CONSIGNOR_ID, createApi } from '../src/lib/stuff2soldBase.js'
 import {
-  createPayoutRecorder, isUnpaid, payoutTotal, payoutTitle, payoutNotice, unfinishedPayouts, validatePayout,
+  createPayoutRecorder, isOwed, payoutTotal, payoutTitle, payoutNotice, unfinishedPayouts, validatePayout,
 } from '../src/lib/stuff2soldPayout.js'
 
 const OWNER = 'recOwnerA'
@@ -78,7 +78,7 @@ const plan = (ids, over = {}) => ({
   ownerId: OWNER, ownerName: 'Sam', items: ids.map(id => ({ id, payout: 10 })),
   amount: ids.length * 10, date: '2027-01-15', method: 'Venmo', note: '', ...over,
 })
-const unpaidIn = (db) => [...db.items.values()].filter(isUnpaid).map(i => i.id)
+const unpaidIn = (db) => [...db.items.values()].filter(isOwed).map(i => i.id)
 
 test('saves one row linked to the seller and items, then marks the items Paid out', async () => {
   const db = fakeAirtable([item('a'), item('b'), item('c')])
@@ -250,9 +250,20 @@ test('only sold items with no payout are owed, and totals add up in cents', () =
     item('sold', { [ITEM.OWNER_PAYOUT]: 0.1 }), item('sold2', { [ITEM.OWNER_PAYOUT]: 0.2 }),
     item('linked', { [ITEM.PAYOUTS]: ['recP'] }), item('paid', { [ITEM.STATUS]: 'Paid out' }), item('listed', { [ITEM.STATUS]: 'Listed' }),
   ]
-  assert.deepEqual(list.filter(isUnpaid).map(i => i.id), ['sold', 'sold2'])
-  assert.equal(payoutTotal(list.filter(isUnpaid)), 0.3)
+  assert.deepEqual(list.filter(isOwed).map(i => i.id), ['sold', 'sold2'])
+  assert.equal(payoutTotal(list.filter(isOwed)), 0.3)
   assert.deepEqual(unfinishedPayouts(list, []).map(u => [u.id, u.payout]), [['recP', undefined]])
+})
+
+test("his own sold items are not owed, only the seller's are", () => {
+  const own = { [ITEM.OWNER]: [OWN_CONSIGNOR_ID] }
+  const list = [
+    item('own1', { ...own, [ITEM.OWNER_PAYOUT]: 40 }), item('seller1', { [ITEM.OWNER_PAYOUT]: 12.5 }),
+    item('own2', { ...own, [ITEM.OWNER_PAYOUT]: 8 }), item('seller2', { [ITEM.OWNER_PAYOUT]: 7.25 }), item('nobody', { [ITEM.OWNER]: [] }),
+  ]
+  const owed = list.filter(isOwed)
+  assert.deepEqual(owed.map(i => i.id), ['seller1', 'seller2', 'nobody'])
+  assert.equal(payoutTotal(owed), 29.75)
 })
 
 test('validatePayout', () => {

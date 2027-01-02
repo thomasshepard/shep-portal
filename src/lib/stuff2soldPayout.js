@@ -7,7 +7,9 @@
 //
 // No package imports, so tests/stuff2soldPayout.test.mjs runs on plain Node.
 
-import { TABLES, ITEM, PAYOUT, PAYOUT_METHODS, str, num, arr, money, itemTitle } from './stuff2soldBase.js'
+import {
+  TABLES, ITEM, PAYOUT, PAYOUT_METHODS, OWN_CONSIGNOR_ID, str, num, arr, money, itemTitle,
+} from './stuff2soldBase.js'
 import { parseDollars, dateProblem } from './stuff2soldSale.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -18,8 +20,11 @@ const payoutIds = (item) => arr(item.fields[ITEM.PAYOUTS])
 const ownerId = (item) => arr(item.fields[ITEM.OWNER])[0] || ''
 const status = (item) => str(item.fields[ITEM.STATUS])
 
-/** Sold and not in any payout yet. */
-export const isUnpaid = (item) => status(item) === 'Sold' && payoutIds(item).length === 0
+/** One of the operator's own things, so nobody is owed for it. */
+export const isOwn = (item) => ownerId(item) === OWN_CONSIGNOR_ID
+
+/** Sold for a seller and not in any payout yet. */
+export const isOwed = (item) => status(item) === 'Sold' && !isOwn(item) && payoutIds(item).length === 0
 
 export const payoutTotal = (items) => items.reduce((sum, i) => sum + cents(i.fields[ITEM.OWNER_PAYOUT]), 0) / 100
 

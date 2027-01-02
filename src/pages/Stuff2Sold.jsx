@@ -3,13 +3,13 @@ import toast from 'react-hot-toast'
 import { Link } from 'react-router-dom'
 import { Package, Link2, ExternalLink, RefreshCw, Search, Check, X, ArrowUp, ArrowDown, Copy, Phone, Mail, Pencil } from 'lucide-react'
 import {
-  ITEM, CONSIGNOR, PAYOUT, REQUEST, PAYOUT_METHODS, STATUSES, ACTIVE_STATUSES, STATUS_BADGE,
+  ITEM, CONSIGNOR, PAYOUT, REQUEST, PAYOUT_METHODS, OWN_CONSIGNOR_ID, STATUSES, ACTIVE_STATUSES, STATUS_BADGE,
   str, num, arr, money, shortDate, daysUntil, itemTitle, thumbUrl,
   fetchOperatorData, markItemSold, updateConsignorPayout, acceptPriceRequest, declinePriceRequest,
   recordPayout, finishPayout,
 } from '../lib/stuff2sold'
 import { validateSale, saleDefaults, localToday } from '../lib/stuff2soldSale'
-import { isUnpaid, payoutTotal, unfinishedPayouts, payoutNotice } from '../lib/stuff2soldPayout'
+import { isOwed, isOwn, payoutTotal, unfinishedPayouts, payoutNotice } from '../lib/stuff2soldPayout'
 import RecordPayoutForm from '../components/RecordPayoutForm'
 
 const SIGNOFF = [
@@ -112,8 +112,10 @@ function ItemCard({ item, ownerName, onSaleSaved }) {
           {sold ? (
             <>
               <span className="text-slate-700">Sold {money(f[ITEM.SOLD_PRICE])}</span>
-              <span className="text-slate-700">Owner gets <span className="font-medium">{money(f[ITEM.OWNER_PAYOUT])}</span></span>
-              {status === 'Sold' && f[ITEM.PAYOUT_DUE] && (
+              {isOwn(item)
+                ? <span className="text-slate-500">Yours, nothing owed</span>
+                : <span className="text-slate-700">Owner gets <span className="font-medium">{money(f[ITEM.OWNER_PAYOUT])}</span></span>}
+              {status === 'Sold' && !isOwn(item) && f[ITEM.PAYOUT_DUE] && (
                 <span className={daysUntil(f[ITEM.PAYOUT_DUE]) < 0 ? 'text-red-600 font-medium' : 'text-slate-500'}>
                   Pay by {shortDate(f[ITEM.PAYOUT_DUE])}
                 </span>
@@ -200,7 +202,7 @@ function ConsignorCard({ consignor, onSaved }) {
   const method = str(f[CONSIGNOR.METHOD]).trim()
   const handle = str(f[CONSIGNOR.HANDLE]).trim()
   const notes = str(f[CONSIGNOR.NOTES]).trim()
-  const owed = num(f[CONSIGNOR.OWED_NOW])
+  const owed = consignor.id === OWN_CONSIGNOR_ID ? 0 : num(f[CONSIGNOR.OWED_NOW]) // Airtable's total counts his own items
 
   const [editing, setEditing] = useState(false)
   const [draftMethod, setDraftMethod] = useState(method)
@@ -403,7 +405,7 @@ export default function Stuff2Sold() {
 
   const payoutsDue = useMemo(
     () => data.items
-      .filter(isUnpaid)
+      .filter(isOwed)
       .sort((a, b) => str(a.fields[ITEM.PAYOUT_DUE]).localeCompare(str(b.fields[ITEM.PAYOUT_DUE]))),
     [data.items],
   )
@@ -723,7 +725,7 @@ export default function Stuff2Sold() {
                 </div>
               )}
               <div className="space-y-2">
-                {payoutsDue.length === 0 && !unfinished.length && <p className="text-slate-500 text-sm">Nothing owed. Every sold item is paid out.</p>}
+                {payoutsDue.length === 0 && !unfinished.length && <p className="text-slate-500 text-sm">Nothing owed. Every seller's sold item is paid out.</p>}
                 {payoutsDue.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} onSaleSaved={onSaleSaved} />)}
               </div>
 

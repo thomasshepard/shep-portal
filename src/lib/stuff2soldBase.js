@@ -47,6 +47,12 @@ export const CONSIGNOR = {
   OWED_NOW: 'fldXeSPY8GC7YbrbX',
 }
 
+// The operator's own row in Consignors. He lists his own things too, and nobody is
+// owed for those. Nothing else in Airtable marks the row, and guessing from a name or
+// blank fields could hide a real seller's money. If the row is ever replaced, his
+// items show as owed again until this is updated.
+export const OWN_CONSIGNOR_ID = 'recSAWGIygnTAN7g7'
+
 export const PAYOUT = {
   TITLE:     'fld7QQWPZtLfQ6O9M',
   OWNER:     'fldlJx3KjrcCtA5DL',
