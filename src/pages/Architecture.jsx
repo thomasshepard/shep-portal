@@ -4,7 +4,7 @@ import toast from 'react-hot-toast'
 import LoadingSpinner from '../components/LoadingSpinner'
 import { useAccessLog } from '../hooks/useAccessLog'
 import { listEntries, saveEntry, deleteEntry } from '../lib/architecture'
-import { sortEntries, validateEntry, svgDataUrl, fmtEntryDate, MAX_SVG_CHARS } from '../lib/architectureFormat'
+import { isMissingTable, sortEntries, validateEntry, svgDataUrl, fmtEntryDate, MAX_SVG_CHARS } from '../lib/architectureFormat'
 
 const today = () => {
   const d = new Date()
@@ -111,15 +111,21 @@ function EntryCard({ e, onEdit, onDelete }) {
 export default function Architecture() {
   const { log } = useAccessLog()
   const [entries, setEntries] = useState(null)
+  const [notSetUp, setNotSetUp] = useState(false)
   const [editing, setEditing] = useState(null)
 
+  function loadFailed(err) {
+    if (isMissingTable(err)) setNotSetUp(true)
+    else toast.error(err.message || 'Could not load entries')
+    setEntries([])
+  }
   async function load() {
     try { setEntries(sortEntries(await listEntries())) }
-    catch (err) { toast.error(err.message || 'Could not load entries'); setEntries([]) }
+    catch (err) { loadFailed(err) }
   }
   useEffect(() => {
     log('view', '/architecture')
-    listEntries().then(d => setEntries(sortEntries(d)), err => { toast.error(err.message || 'Could not load entries'); setEntries([]) })
+    listEntries().then(d => setEntries(sortEntries(d)), loadFailed)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function remove(e) {
@@ -133,12 +139,18 @@ export default function Architecture() {
     <div className="max-w-3xl mx-auto p-4 space-y-4">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-xl font-bold inline-flex items-center gap-2"><Network size={20} /> Architecture</h1>
-        <button onClick={() => setEditing(blank())}
+        {!notSetUp && <button onClick={() => setEditing(blank())}
           className="inline-flex items-center gap-1 px-3 py-2 text-sm rounded-lg bg-blue-600 text-white">
           <Plus size={16} /> Add
-        </button>
+        </button>}
       </div>
-      {entries.length === 0 && <p className="text-sm text-gray-500">No entries yet.</p>}
+      {notSetUp && (
+        <p className="text-sm text-gray-700 break-words">
+          This page is not set up yet. Run <code>supabase/migrations/20261228160000_architecture_entries.sql</code> once
+          in the Supabase SQL editor, then reload.
+        </p>
+      )}
+      {!notSetUp && entries.length === 0 && <p className="text-sm text-gray-500">No entries yet.</p>}
       {entries.map(e => <EntryCard key={e.id} e={e} onEdit={setEditing} onDelete={remove} />)}
       {editing && <EntryForm initial={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); load() }} />}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sortEntries, validateEntry, svgDataUrl, fmtEntryDate, MAX_SVG_CHARS } from '../src/lib/architectureFormat.js'
+import { isMissingTable, sortEntries, validateEntry, svgDataUrl, fmtEntryDate, MAX_SVG_CHARS } from '../src/lib/architectureFormat.js'
 
 test('sorts newest date first, then newest created', () => {
   const out = sortEntries([
@@ -32,4 +32,12 @@ test('svg becomes an encoded data URL, never raw markup', () => {
 test('date formatting', () => {
   assert.match(fmtEntryDate('2026-12-28'), /2026/)
   assert.equal(fmtEntryDate('bad'), '')
+})
+
+test('only a missing table counts as not set up', () => {
+  assert.equal(isMissingTable({ code: 'PGRST205', message: 'x' }), true)
+  assert.equal(isMissingTable({ code: '42P01' }), true)
+  assert.equal(isMissingTable({ code: '42501', message: 'permission denied' }), false)
+  assert.equal(isMissingTable(new Error('Failed to fetch')), false)
+  assert.equal(isMissingTable(undefined), false)
 })

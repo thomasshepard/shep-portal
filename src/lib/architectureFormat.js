@@ -10,6 +10,12 @@ export function sortEntries(list) {
   })
 }
 
+// True when the table itself doesn't exist, so the migration hasn't been run.
+// PGRST205 comes from Supabase's API, 42P01 from Postgres.
+export function isMissingTable(err) {
+  return err?.code === 'PGRST205' || err?.code === '42P01'
+}
+
 // Returns '' when ok, else a message. Empty diagram is allowed.
 export function validateEntry({ title, entry_date, diagram_svg }) {
   if (!String(title || '').trim()) return 'Title is required'
