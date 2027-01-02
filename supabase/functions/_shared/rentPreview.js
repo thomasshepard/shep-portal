@@ -9,6 +9,7 @@ import {
   fromCents,
   fmtUsd
 } from './rentMath.js'
+import { checkAlreadyBilled } from './rentBilled.js'
 import { leaseTerms, leaseNextDue, lateFeeDate, lateFeeCents, unitLateTerms } from './rentLease.js'
 
 export function buildPreview(data, today) {
@@ -98,6 +99,15 @@ export function buildPreview(data, today) {
 
     const split = splitAmounts(lines, rowsForSplit)
     const splitById = new Map((split.ok ? split.rows : []).map(r => [r.id, r]))
+    const shares = scheduleRows.map(r => {
+      const day = r.fields['Due Day']
+      return {
+        id: r.id,
+        dueDate: Number.isInteger(day) && day >= 1 && day <= 31 ? nextDueDate(day, today) : null,
+        payerId: (r.fields.Payer || [])[0] || null,
+        cents: splitById.get(r.id)?.cents ?? 0
+      }
+    })
 
     const unitIds = lease.fields.Property || []
     let property = null
@@ -189,6 +199,7 @@ export function buildPreview(data, today) {
       }
 
       const problems = []
+      let warnings = []
 
       if (!split.ok) {
         problems.push(split.problem)
@@ -241,6 +252,21 @@ export function buildPreview(data, today) {
 
       const late = unitLateTerms(unitMap.get(unitId), row)
 
+      // Rent for this due date may have gone out under another Run Key: from the
+      // lease itself, or from a billing row that was since replaced or edited.
+      const terms = {
+        leaseId, propertyId, runKey: key, dueDate, dueDay, payerId, cents, leaseCents: split.totalCents, shares
+      }
+      if (split.ok) {
+        const earlier = checkAlreadyBilled(terms, data.invoices)
+        if (earlier.billed) {
+          notDue++
+          continue
+        }
+        if (earlier.problem) problems.push(earlier.problem)
+        warnings = earlier.warnings
+      }
+
       let resumeDraftId = null
       const draftInvoice = data.invoices.find(inv => {
         const fields = inv.fields
@@ -251,21 +277,16 @@ export function buildPreview(data, today) {
       }
 
       rows.push({
-        runKey: key,
+        ...terms,
         scheduleId: row.id,
         scheduleName: f.Name || '',
-        leaseId,
-        propertyId,
         unitId,
         address,
-        payerId,
         payerName,
         email,
         stripeCustomerId,
         account,
         accountName,
-        dueDate,
-        cents,
         amount: fromCents(cents),
         lines: outputLines,
         paymentMethods: paymentMethodTypes(f['Payment Methods']),
@@ -274,6 +295,7 @@ export function buildPreview(data, today) {
         lateFeeDate: late.grace !== null ? lateFeeDate(dueDate, late.grace) : null,
         lateFeeCents: lateFeeCents(cents, late.flatFee, late.capPct),
         problems,
+        warnings,
         resumeDraftId
       })
     }
@@ -324,14 +346,11 @@ export function buildPreview(data, today) {
     }
     const key = runKey(lease.id, dueDate)
     // An invoice made from a schedule row has a different run key, so also match
-    // on lease + due date to avoid billing the same month twice. A late fee that
-    // happens to be due that day is not that month's rent.
-    const billedForLease = data.invoices.some(inv => {
-      const i = inv.fields
-      return (i['Lease Agreements'] || []).includes(lease.id) && i['Due Date'] === dueDate &&
-        i.Kind !== 'Late fee' && i.Status !== 'void' && !(i.Status === 'draft' && !i['Stripe Invoice ID'])
-    })
-    if (billedForLease || hasLiveInvoice(key)) {
+    // on lease + due date to avoid billing the same month twice.
+    const terms = { leaseId: lease.id, propertyId: property?.id || null, runKey: key, dueDate, dueDay: t.dueDay, payerId, cents: t.cents, leaseCents: t.cents }
+    terms.shares = [{ id: lease.id, dueDate, payerId, cents: t.cents }]
+    const earlier = checkAlreadyBilled(terms, data.invoices)
+    if (earlier.billed || hasLiveInvoice(key)) {
       notDue++
       continue
     }
@@ -339,22 +358,17 @@ export function buildPreview(data, today) {
     const draftInvoice = data.invoices.find(inv => inv.fields['Run Key'] === key && inv.fields.Status === 'draft' && !inv.fields['Stripe Invoice ID'])
 
     rows.push({
-      runKey: key,
+      ...terms,
       scheduleId: null,
       scheduleName: '',
       source: 'lease',
-      leaseId: lease.id,
-      propertyId: property?.id || null,
       unitId: unit?.id || null,
       address,
-      payerId,
       payerName: payer?.fields.Name || '',
       email: payer?.fields.Email || '',
       stripeCustomerId: payer?.fields['Stripe Customer ID'] || '',
       account: t.account,
       accountName: t.accountName,
-      dueDate,
-      cents: t.cents,
       amount: fromCents(t.cents),
       lines: t.lines,
       paymentMethods: paymentMethodTypes(lf['Payment Methods']),
@@ -362,7 +376,8 @@ export function buildPreview(data, today) {
       graceDays: t.grace,
       lateFeeDate: t.grace !== null ? lateFeeDate(dueDate, t.grace) : null,
       lateFeeCents: lateFeeCents(t.cents, t.flatFee, t.capPct),
-      problems: t.problems,
+      problems: earlier.problem ? [...t.problems, earlier.problem] : t.problems,
+      warnings: earlier.warnings,
       resumeDraftId: draftInvoice ? draftInvoice.id : null
     })
   }

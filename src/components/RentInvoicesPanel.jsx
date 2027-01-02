@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import LoadingSpinner from './LoadingSpinner'
 import LateFeesCard from './LateFeesCard'
-import { previewRentInvoices, sendRentInvoices, fetchOpenLeaseInvoices, LEASE_INVOICE_FIELDS } from '../lib/rentInvoices'
+import { previewRentInvoices, sendRentInvoices, fetchOpenLeaseInvoices, showDates, LEASE_INVOICE_FIELDS } from '../lib/rentInvoices'
 import { fmtCurrency, fmtDate } from '../lib/airtable'
 
 const STATUS_CHIP = {
@@ -81,6 +81,23 @@ function ReadinessTable({ leases }) {
   )
 }
 
+// Why a row can't go out, or what to check before it does.
+function RowNotes({ row }) {
+  return (
+    <div className="space-y-1">
+      {row.problems?.map((p, i) => (
+        <p key={i} className="text-xs text-red-600">{showDates(p)}</p>
+      ))}
+      {row.warnings?.map(w => (
+        <p key={w.key} className="text-xs text-amber-700">{showDates(w.text)}</p>
+      ))}
+      {row.resumeDraftId && (
+        <p className="text-xs text-gray-400">An earlier send stopped; sending again reuses its draft</p>
+      )}
+    </div>
+  )
+}
+
 export default function RentInvoicesPanel() {
   const [preview, setPreview] = useState(null)
   const [invoices, setInvoices] = useState([])
@@ -128,7 +145,7 @@ export default function RentInvoicesPanel() {
     try {
       const chosen = preview.rows.filter(r => selected.has(r.runKey))
       const expected = Object.fromEntries(chosen.map(r => [r.runKey, r.cents]))
-      const res = await sendRentInvoices(chosen.map(r => r.runKey), expected)
+      const res = await sendRentInvoices(chosen.map(r => r.runKey), expected, chosen.flatMap(r => (r.warnings || []).map(w => w.key)))
       setResults(res.results.map(r => ({ ...r, address: chosen.find(c => c.runKey === r.runKey)?.address || r.runKey })))
       const okCount = res.results.filter(r => r.ok).length
       if (okCount > 0) {
@@ -190,7 +207,7 @@ export default function RentInvoicesPanel() {
                   <th className="text-right px-4 py-2 font-medium text-gray-600">Amount</th>
                   <th className="text-left px-4 py-2 font-medium text-gray-600">Due</th>
                   <th className="text-left px-4 py-2 font-medium text-gray-600">Account</th>
-                  <th className="text-left px-4 py-2 font-medium text-gray-600">Problems</th>
+                  <th className="hidden md:table-cell text-left px-4 py-2 font-medium text-gray-600">Problems</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -210,7 +227,11 @@ export default function RentInvoicesPanel() {
                         className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 disabled:opacity-50"
                       />
                     </td>
-                    <td className="px-4 py-2 text-gray-900">{row.address}</td>
+                    <td className="px-4 py-2 text-gray-900">
+                      {row.address}
+                      {/* On a phone the Problems column is off screen to the right */}
+                      <div className="md:hidden min-w-44 mt-1"><RowNotes row={row} /></div>
+                    </td>
                     <td className="px-4 py-2 text-gray-700">{row.payerName}</td>
                     <td className="px-4 py-2 text-right font-medium text-gray-900">{fmtCurrency(row.amount)}</td>
                     <td className="px-4 py-2 text-gray-500">
@@ -218,20 +239,9 @@ export default function RentInvoicesPanel() {
                       {row.lateFeeDate && <p className="text-xs text-gray-400">Late fee from {fmtDate(row.lateFeeDate)}</p>}
                     </td>
                     <td className="px-4 py-2 text-gray-500">{row.accountName || '—'}</td>
-                    <td className="px-4 py-2">
-                      {row.problems?.length > 0 && (
-                        <div className="space-y-1">
-                          {row.problems.map((p, i) => (
-                            <p key={i} className="text-xs text-red-600">{p}</p>
-                          ))}
-                        </div>
-                      )}
-                      {row.resumeDraftId && (
-                        <p className="text-xs text-gray-400 mt-1">
-                          An earlier send stopped; sending again reuses its draft
-                        </p>
-                      )}
-                      {!row.problems?.length && !row.resumeDraftId && (
+                    <td className="hidden md:table-cell px-4 py-2">
+                      <RowNotes row={row} />
+                      {!row.problems?.length && !row.warnings?.length && !row.resumeDraftId && (
                         <span className="text-xs text-gray-400">—</span>
                       )}
                     </td>
@@ -243,7 +253,7 @@ export default function RentInvoicesPanel() {
         )}
 
 {preview?.rows?.length > 0 && (
-            <div className="mt-4 flex items-center gap-3">
+            <div className="mt-4 flex flex-col items-start md:flex-row md:items-center gap-3">
               <button
                 onClick={handleSendClick}
                 disabled={selected.size === 0 || sending}
@@ -253,7 +263,7 @@ export default function RentInvoicesPanel() {
               </button>
 
               {confirming && (
-                <div className="border-2 border-yellow-300 bg-yellow-50 rounded-lg p-4 flex-1 max-w-2xl">
+                <div className="border-2 border-yellow-300 bg-yellow-50 rounded-lg p-4 w-full md:w-auto md:flex-1 max-w-2xl">
                   {(() => {
                     const chosen = preview.rows.filter(r => selected.has(r.runKey))
                     const totalCents = chosen.reduce((s, r) => s + (r.cents || 0), 0)
@@ -266,6 +276,9 @@ export default function RentInvoicesPanel() {
                           <span className="font-medium">{accounts.join(', ') || '—'}</span>
                           . Stripe emails each tenant a pay link.
                         </p>
+                        {chosen.filter(r => r.warnings?.length > 0).map(r => (
+                          <p key={r.runKey} className="text-sm text-amber-800">{r.address}, {r.payerName}: {showDates(r.warnings.map(w => w.text).join(' '))}</p>
+                        ))}
                         <div className="flex gap-2">
                           <button
                             onClick={handleConfirmSend}
@@ -294,7 +307,7 @@ export default function RentInvoicesPanel() {
             <div className="mt-3 text-sm space-y-1">
               {results.map((r, i) => (
                 <p key={i} className={r.ok ? 'text-green-700' : 'text-red-700'}>
-                  {r.address}: {r.ok ? 'Sent' : r.error}
+                  {r.address}: {r.ok ? 'Sent' : showDates(r.error)}
                 </p>
               ))}
             </div>

@@ -131,8 +131,9 @@ export function previewRentInvoices() {
   return callRentInvoices({ action: 'preview' })
 }
 
-export function sendRentInvoices(runKeys, expectedCents) {
-  return callRentInvoices({ action: 'send', runKeys, expectedCents })
+// acceptedWarnings: keys of the warnings that were on screen when Send was confirmed.
+export function sendRentInvoices(runKeys, expectedCents, acceptedWarnings = []) {
+  return callRentInvoices({ action: 'send', runKeys, expectedCents, acceptedWarnings })
 }
 
 // Marks late rent Past Due and drafts late fees (Airtable only, sends nothing).

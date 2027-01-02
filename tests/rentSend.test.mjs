@@ -64,6 +64,7 @@ describe('sendRentInvoices', () => {
       stripeFor: () => { throw new Error('Stripe key not set for this account (STRIPE_EAST_MEADOW_KEY)') },
       createRecord: async () => { callLog.push('createRecord'); return { id: 'recNEW1' } },
       updateRecord: async (table, id, fields) => { callLog.push('updateRecord'); updates.push({ table, id, fields }) },
+      invoicesBetween: async () => [],
     }
     const result = await sendRentInvoices({ runKeys: [runKey], data: baseData, today, deps })
     assert.equal(result.results.length, 1)
@@ -104,6 +105,7 @@ describe('sendRentInvoices', () => {
       }),
       createRecord: async (table, fields) => { callLog.push('createRecord'); return { id: 'recNEW1' } },
       updateRecord: async (table, id, fields) => { callLog.push('updateRecord'); updates.push({ table, id, fields }) },
+      invoicesBetween: async () => [],
     }
     const result = await sendRentInvoices({ runKeys: [runKey], data: baseData, today, deps })
     assert.equal(result.results.length, 1)
@@ -125,6 +127,7 @@ describe('sendRentInvoices', () => {
       }),
       createRecord: async () => { callLog.push('createRecord'); throw new Error('Airtable down') },
       updateRecord: async (table, id, fields) => { callLog.push('updateRecord'); updates.push({ table, id, fields }) },
+      invoicesBetween: async () => [],
     }
     const result = await sendRentInvoices({ runKeys: [runKey], data: baseData, today, deps })
     assert.equal(result.results[0].ok, false)
@@ -143,6 +146,7 @@ describe('sendRentInvoices', () => {
       }),
       createRecord: async () => { callLog.push('createRecord'); return { id: 'recNEW1' } },
       updateRecord: async (table, id, fields) => { callLog.push('updateRecord'); updates.push({ table, id, fields }) },
+      invoicesBetween: async () => [],
     }
     const result = await sendRentInvoices({ runKeys: [runKey], data: baseData, today, deps })
     assert.equal(result.results[0].ok, false)
@@ -157,11 +161,12 @@ describe('sendRentInvoices', () => {
     const deps = {
       stripeFor: () => ({
         customers: { retrieve: async () => { callLog.push('customers.retrieve'); throw new Error('not found') }, list: async () => { callLog.push('customers.list'); return { data: [] } }, create: async () => { callLog.push('customers.create'); return { id: 'cus_new' } } },
-        invoices: { retrieve: async (id) => ({ id, status: 'draft', total: 110000 }), search: async () => { callLog.push('invoices.search'); return { data: [{ id: 'in_old', status: 'open', hosted_invoice_url: 'https://old' }] } }, create: async () => { callLog.push('invoices.create'); return { id: 'in_1', status: 'draft' } }, finalizeInvoice: async (id) => { callLog.push('invoices.finalizeInvoice'); return { id, status: 'open', hosted_invoice_url: 'https://old', invoice_pdf: 'https://pdf' } }, sendInvoice: async (id) => { callLog.push('invoices.sendInvoice'); return { id, status: 'open', hosted_invoice_url: 'https://old', invoice_pdf: 'https://pdf' } }, update: async () => { callLog.push('invoices.update') } },
+        invoices: { retrieve: async (id) => ({ id, status: 'draft', total: 110000 }), search: async () => { callLog.push('invoices.search'); return { data: [{ id: 'in_old', customer: 'cus_new', status: 'open', total: 110000, hosted_invoice_url: 'https://old' }] } }, create: async () => { callLog.push('invoices.create'); return { id: 'in_1', status: 'draft' } }, finalizeInvoice: async (id) => { callLog.push('invoices.finalizeInvoice'); return { id, status: 'open', hosted_invoice_url: 'https://old', invoice_pdf: 'https://pdf' } }, sendInvoice: async (id) => { callLog.push('invoices.sendInvoice'); return { id, status: 'open', hosted_invoice_url: 'https://old', invoice_pdf: 'https://pdf' } }, update: async () => { callLog.push('invoices.update') } },
         invoiceItems: { create: async () => { callLog.push('invoiceItems.create') } },
       }),
       createRecord: async () => { callLog.push('createRecord'); return { id: 'recNEW1' } },
       updateRecord: async (table, id, fields) => { callLog.push('updateRecord'); updates.push({ table, id, fields }) },
+      invoicesBetween: async () => [],
     }
     const result = await sendRentInvoices({ runKeys: [runKey], data: baseData, today, deps })
     assert.equal(result.results[0].ok, true)
@@ -175,6 +180,7 @@ describe('sendRentInvoices', () => {
       stripeFor: () => ({ customers: { retrieve: async () => { callLog.push('customers.retrieve') } }, invoices: { retrieve: async (id) => ({ id, status: 'draft', total: 110000 }), search: async () => { callLog.push('invoices.search') } }, invoiceItems: { create: async () => { callLog.push('invoiceItems.create') } } }),
       createRecord: async () => { callLog.push('createRecord'); return { id: 'recNEW1' } },
       updateRecord: async () => { callLog.push('updateRecord') },
+      invoicesBetween: async () => [],
     }
     const result = await sendRentInvoices({ runKeys: ['recUNKNOWN:2026-12-24'], data: baseData, today, deps })
     assert.equal(result.results[0].ok, false)
@@ -188,6 +194,7 @@ describe('sendRentInvoices', () => {
       stripeFor: () => ({ customers: { retrieve: async () => { callLog.push('customers.retrieve') } }, invoices: { retrieve: async (id) => ({ id, status: 'draft', total: 110000 }), search: async () => { callLog.push('invoices.search') } }, invoiceItems: { create: async () => { callLog.push('invoiceItems.create') } } }),
       createRecord: async () => { callLog.push('createRecord'); return { id: 'recNEW1' } },
       updateRecord: async () => { callLog.push('updateRecord') },
+      invoicesBetween: async () => [],
     }
     const preview = buildPreview(baseData, today)
     const row = preview.rows.find(r => r.scheduleId === 'recL1')
@@ -214,6 +221,7 @@ describe('sendRentInvoices', () => {
       }),
       createRecord: async () => { callLog.push('createRecord'); return { id: 'recNEW1' } },
       updateRecord: async (table, id, fields) => { callLog.push('updateRecord'); updates.push({ table, id, fields }) },
+      invoicesBetween: async () => [],
     }
     const result = await sendRentInvoices({ runKeys: [runKey], data: dataWithDraft, today, deps })
     assert.equal(result.results[0].ok, true)
@@ -236,13 +244,13 @@ describe('sendRentInvoices retry safety (lead review)', () => {
       invoiceItems: { create: async (p) => { log.push(['item', p.invoice]); return {} } },
     }
   }
-  const airtable = () => ({ createRecord: async () => ({ id: 'recNEW1' }), updateRecord: async () => {} })
+  const airtable = () => ({ createRecord: async () => ({ id: 'recNEW1' }), updateRecord: async () => {}, invoicesBetween: async () => [] })
   const key = () => buildPreview(baseData, today2).rows.find(r => r.scheduleId === 'recL1').runKey
 
   test('an empty draft found by search gets its items before it is finalized', async () => {
     const log = []
     const res = await sendRentInvoices({ runKeys: [key()], data: baseData, today: today2,
-      deps: { stripeFor: () => fakeStripe(log, { found: [{ id: 'in_draft', status: 'draft', total: 0 }] }), ...airtable() } })
+      deps: { stripeFor: () => fakeStripe(log, { found: [{ customer: 'cus_1', id: 'in_draft', status: 'draft', total: 0 }] }), ...airtable() } })
     assert.equal(res.results[0].ok, true)
     assert.ok(!log.some(([k]) => k === 'create'), 'no new invoice')
     const itemAt = log.findIndex(([k, v]) => k === 'item' && v === 'in_draft')
@@ -253,7 +261,7 @@ describe('sendRentInvoices retry safety (lead review)', () => {
   test('a draft whose total does not match is never finalized', async () => {
     const log = []
     const res = await sendRentInvoices({ runKeys: [key()], data: baseData, today: today2,
-      deps: { stripeFor: () => fakeStripe(log, { found: [{ id: 'in_draft', status: 'draft', total: 55000 }], total: 55000 }), ...airtable() } })
+      deps: { stripeFor: () => fakeStripe(log, { found: [{ customer: 'cus_1', id: 'in_draft', status: 'draft', total: 55000 }], total: 55000 }), ...airtable() } })
     assert.equal(res.results[0].ok, false)
     assert.equal(res.results[0].status, 'draft')
     assert.ok(!log.some(([k]) => k === 'finalize' || k === 'send'))

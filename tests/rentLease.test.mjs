@@ -79,7 +79,7 @@ describe('lease-driven preview', () => {
   })
 
   test('a schedule-row invoice for the same lease and date hides the derived row', () => {
-    const d = data({ invoices: [rec('i', { 'Run Key': 'recSch:2027-01-19', 'Lease Agreements': ['recKing'], 'Due Date': '2027-01-19', Status: 'paid', 'Stripe Invoice ID': 'in_1' })] })
+    const d = data({ invoices: [rec('i', { 'Run Key': 'recSch:2027-01-19', 'Lease Agreements': ['recKing'], 'Due Date': '2027-01-19', Status: 'paid', Kind: 'Rent', 'Amount Due': 1685, 'Stripe Invoice ID': 'in_1' })] })
     const r = buildPreview(d, '2027-01-09')
     assert.equal(r.rows.find(x => x.leaseId === 'recKing'), undefined)
   })

@@ -58,6 +58,7 @@ function world(mutate) {
     createRecord: (t, f) => w.at.createRecord(t, f),
     updateRecord: (t, id, f) => w.at.updateRecord(t, id, f),
     invoicesByRunKey: k => w.at.invoicesByRunKey(k),
+    invoicesBetween: (from, to) => w.at.invoicesBetween(from, to),
   }
   return w
 }
