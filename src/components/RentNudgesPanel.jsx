@@ -30,8 +30,12 @@ function NudgeCard({ n, onChanged }) {
   }
   const open = link => run(async () => { await takeNudge(n); window.location.href = link })
   const copy = () => run(async () => {
-    await takeNudge(n)
-    try { await navigator.clipboard.writeText(final) } catch { throw new Error('Could not copy. Select the text above instead.') }
+    // Safari only lets a copy start on the tap itself, so it gets the text as a promise.
+    const text = takeNudge(n).then(() => new Blob([final], { type: 'text/plain' }))
+    try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]) } catch {
+      await text
+      throw new Error('Could not copy. Select the text above instead.')
+    }
     toast.success('Copied')
   })
 
