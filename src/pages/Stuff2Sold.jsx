@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Link } from 'react-router-dom'
 import { Package, Link2, ExternalLink, RefreshCw, Search, Check, X, ArrowUp, ArrowDown, Copy, Phone, Mail, Pencil } from 'lucide-react'
@@ -6,8 +6,11 @@ import {
   ITEM, CONSIGNOR, PAYOUT, REQUEST, PAYOUT_METHODS, STATUSES, ACTIVE_STATUSES, STATUS_BADGE,
   str, num, arr, money, shortDate, daysUntil, itemTitle, thumbUrl,
   fetchOperatorData, markItemSold, updateConsignorPayout, acceptPriceRequest, declinePriceRequest,
+  recordPayout, finishPayout,
 } from '../lib/stuff2sold'
 import { validateSale, saleDefaults, localToday } from '../lib/stuff2soldSale'
+import { isUnpaid, payoutTotal, unfinishedPayouts, payoutNotice } from '../lib/stuff2soldPayout'
+import RecordPayoutForm from '../components/RecordPayoutForm'
 
 const SIGNOFF = [
   { key: 'attention', label: 'Needs attention' },
@@ -306,6 +309,43 @@ function ConsignorCard({ consignor, onSaved }) {
   )
 }
 
+function PayoutNotice({ notice, onClose }) {
+  const ref = useRef(null)
+  // On a phone the form that was just saved can be well below this.
+  useEffect(() => { ref.current?.scrollIntoView({ block: 'center' }) }, [notice])
+  const good = notice.tone === 'good'
+  return (
+    <div
+      ref={ref} role="alert"
+      className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${good ? 'bg-green-50 border-green-200 text-green-800' : 'bg-red-50 border-red-200 text-red-700'}`}
+    >
+      <div className="min-w-0 flex-1">
+        <p>{notice.text}</p>
+        {notice.list.length > 0 && (
+          <ul className="list-disc pl-5 mt-1.5 space-y-0.5">{notice.list.map(line => <li key={line}>{line}</li>)}</ul>
+        )}
+      </div>
+      <button type="button" onClick={onClose} aria-label="Dismiss" className="w-11 h-11 -m-2 shrink-0 flex items-center justify-center">
+        <X size={16} />
+      </button>
+    </div>
+  )
+}
+
+/** A recorded payout whose items didn't all get marked Paid out. */
+function UnfinishedPayout({ name, amount, items, busy, onFinish }) {
+  return (
+    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm space-y-2">
+      <p className="font-medium text-amber-800">Finish recording {amount} to {name}</p>
+      <p className="text-slate-700">This payout is saved, but {items.length === 1 ? 'this item still says' : 'these items still say'} Sold:</p>
+      <ul className="list-disc pl-5 text-slate-700">{items.map(i => <li key={i.id}>{itemTitle(i.fields)}</li>)}</ul>
+      <button type="button" disabled={busy} onClick={onFinish} className="w-full h-11 rounded-lg bg-blue-600 text-white font-medium disabled:opacity-50">
+        {busy ? 'Saving…' : 'Finish: mark Paid out'}
+      </button>
+    </div>
+  )
+}
+
 export default function Stuff2Sold() {
   const [data, setData] = useState({ items: [], consignors: [], payouts: [], requests: [] })
   const [loading, setLoading] = useState(true)
@@ -316,6 +356,8 @@ export default function Stuff2Sold() {
   const [statusFilter, setStatusFilter] = useState('')
   const [signoff, setSignoff] = useState('attention')
   const [busyId, setBusyId] = useState('')
+  const [payingOwner, setPayingOwner] = useState('')
+  const [notice, setNotice] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -361,23 +403,28 @@ export default function Stuff2Sold() {
 
   const payoutsDue = useMemo(
     () => data.items
-      .filter(i => str(i.fields[ITEM.STATUS]) === 'Sold')
+      .filter(isUnpaid)
       .sort((a, b) => str(a.fields[ITEM.PAYOUT_DUE]).localeCompare(str(b.fields[ITEM.PAYOUT_DUE]))),
     [data.items],
   )
-  const owedTotal = payoutsDue.reduce((s, i) => s + (num(i.fields[ITEM.OWNER_PAYOUT]) || 0), 0)
+  const owedTotal = payoutTotal(payoutsDue)
+  const unfinished = useMemo(() => unfinishedPayouts(data.items, data.payouts), [data.items, data.payouts])
 
   const owedByOwner = useMemo(() => {
     const m = new Map()
     for (const i of payoutsDue) {
       const id = arr(i.fields[ITEM.OWNER])[0] || ''
-      const row = m.get(id) || { id, name: ownerNames[id] || 'No owner', total: 0, count: 0 }
-      row.total += num(i.fields[ITEM.OWNER_PAYOUT]) || 0
-      row.count += 1
-      m.set(id, row)
+      if (!m.has(id)) m.set(id, [])
+      m.get(id).push(i)
     }
-    return [...m.values()].sort((a, b) => b.total - a.total)
+    return [...m]
+      .map(([id, items]) => ({ id, name: ownerNames[id] || 'No owner', items, total: payoutTotal(items) }))
+      .sort((a, b) => b.total - a.total)
   }, [payoutsDue, ownerNames])
+  const savedMethods = useMemo(
+    () => Object.fromEntries(data.consignors.map(c => [c.id, str(c.fields[CONSIGNOR.METHOD])])),
+    [data.consignors],
+  )
 
   const allItems = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -448,11 +495,53 @@ export default function Stuff2Sold() {
     }
   }
 
+  async function showPayoutResult(result, what) {
+    setNotice(payoutNotice(result, { what, items: data.items }))
+    // Show saved items as paid even if the refetch below fails.
+    if (result.payoutId) {
+      const saved = new Set(result.ids)
+      const paid = (id) => result.status === 'done' || (result.status === 'partial' && !result.left.includes(id))
+      setData(d => ({
+        ...d,
+        items: d.items.map(i => (saved.has(i.id)
+          ? { ...i, fields: { ...i.fields, [ITEM.PAYOUTS]: [result.payoutId], ...(paid(i.id) ? { [ITEM.STATUS]: 'Paid out' } : {}) } }
+          : i)),
+      }))
+      setPayingOwner('')
+    }
+    try { setData(await fetchOperatorData()) } catch { /* keep what we have; every save rereads Airtable first */ }
+  }
+
+  async function savePayout(owner, plan) {
+    setBusyId(owner.id)
+    try {
+      const result = await recordPayout({ ...plan, ownerId: owner.id, ownerName: owner.name })
+      await showPayoutResult(result, `${money(plan.amount)} to ${owner.name}`)
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  const payoutLabel = ({ payout }) => ({
+    name: ownerNames[arr(payout?.fields[PAYOUT.OWNER])[0]] || 'the owner',
+    amount: payout ? money(payout.fields[PAYOUT.AMOUNT]) : 'the payout',
+  })
+
+  async function completePayout(group) {
+    const { name, amount } = payoutLabel(group)
+    setBusyId(group.id)
+    try {
+      await showPayoutResult(await finishPayout(group.id), `${amount} to ${name}`)
+    } finally {
+      setBusyId('')
+    }
+  }
+
   const listed = active.filter(i => str(i.fields[ITEM.STATUS]) === 'Listed').length
   const counts = {
     items: data.items.length,
     consignors: data.consignors.length,
-    payouts: payoutsDue.length,
+    payouts: payoutsDue.length + unfinished.length,
     requests: openRequests.length,
   }
 
@@ -600,18 +689,41 @@ export default function Stuff2Sold() {
 
           {tab === 'payouts' && (
             <div className="space-y-4">
+              {notice && <PayoutNotice notice={notice} onClose={() => setNotice(null)} />}
+              {unfinished.map(u => (
+                <UnfinishedPayout key={u.id} {...payoutLabel(u)} items={u.items} busy={!!busyId} onFinish={() => completePayout(u)} />
+              ))}
               {owedByOwner.length > 0 && (
                 <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
                   {owedByOwner.map(o => (
-                    <div key={o.id || 'none'} className="flex items-center justify-between px-3 py-2.5 text-sm">
-                      <span className="text-slate-800">{o.name} <span className="text-slate-500">· {o.count} item{o.count === 1 ? '' : 's'}</span></span>
-                      <span className="font-semibold text-slate-900">{money(o.total)}</span>
+                    <div key={o.id || 'none'}>
+                      <div className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
+                        <div className="min-w-0">
+                          <p className="text-slate-800">{o.name} <span className="text-slate-500">· {o.items.length} item{o.items.length === 1 ? '' : 's'}</span></p>
+                          <p className="font-semibold text-slate-900">{money(o.total)}</p>
+                        </div>
+                        {!o.id && <span className="text-xs text-slate-500 text-right">Add the owner in Airtable first</span>}
+                        {o.id && payingOwner !== o.id && (
+                          <button
+                            type="button" disabled={!!busyId} onClick={() => { setNotice(null); setPayingOwner(o.id) }}
+                            className="h-11 px-3 shrink-0 rounded-lg bg-green-600 text-white text-sm font-medium disabled:opacity-50"
+                          >
+                            Record payout
+                          </button>
+                        )}
+                      </div>
+                      {o.id && payingOwner === o.id && (
+                        <RecordPayoutForm
+                          name={o.name} method={savedMethods[o.id]} items={o.items}
+                          onSave={plan => savePayout(o, plan)} onCancel={() => setPayingOwner('')}
+                        />
+                      )}
                     </div>
                   ))}
                 </div>
               )}
               <div className="space-y-2">
-                {payoutsDue.length === 0 && <p className="text-slate-500 text-sm">Nothing owed. Every sold item is paid out.</p>}
+                {payoutsDue.length === 0 && !unfinished.length && <p className="text-slate-500 text-sm">Nothing owed. Every sold item is paid out.</p>}
                 {payoutsDue.map(i => <ItemCard key={i.id} item={i} ownerName={ownerOf(i)} onSaleSaved={onSaleSaved} />)}
               </div>
 
