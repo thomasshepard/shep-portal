@@ -318,6 +318,17 @@ Running log of tenant interactions, repairs, complaints, and payment questions p
 - **Files**: `src/lib/tenantLog.js` (helpers/constants), `src/components/TenantLogForm.jsx` (modal log form), `src/components/TenantLogPanel.jsx` (timeline card in `PropertyDetail.jsx`), `src/components/TenantIssuesQueue.jsx` ('issues' tab in `Properties.jsx`).
 - **Agent skill**: See **[.claude/skills/tenant-log/SKILL.md](.claude/skills/tenant-log/SKILL.md)** for field IDs, option lists, and dictation/resolution rules.
 
+### Workstreams list
+
+`/workstreams` has two views of one table (`Workstreams`, `tbltuSfVX14riFCXH`, Property Management base): **List** (default, `src/components/WorkstreamList.jsx`) and **Board**. The choice is remembered per browser. List opens on Type = Coding and groups cards by who has the next move.
+
+- **Rules are pure functions** in `src/lib/workstreamList.js` (tests in `tests/workstreamList.test.mjs`): sections, order, moves, answers. Don't work these out inside a component.
+- **Fields added for the list**: `Priority` (low first, spaced by 10), `Works Today`, `Last Checked`. Change Priority only through `placeAt()` / `lastPriority()`. Set `Last Checked` only when the card was really checked that day; a card not checked for 7 days shows in amber.
+- **Questions are tasks.** A task whose `Source Key` starts with `ws-question:` shows as a question on its card and under "Questions for you" on the Tasks page. Title = the question, `Workstream` = the card's record ID, `User ID` = the person asked. `Body` = why, then an optional last line: `Options: Yes | No`, or `Options: text` for a typed answer. With no Options line the buttons are Yes and Not yet.
+- **An answer** marks the task Done, puts `Answer: ... (date)` first in its Notes, and hands the card to Claude. "Not yet" saves nothing and moves the card to the end. An answer here is a note for Claude: merging, deploying, sending or spending still needs Thomas's yes in chat.
+- Tasks for Claude's own steps leave `User ID` empty, so they show on the card but not on anyone's Tasks page. Set `Action URL` to `/#/workstreams?ws=<id>` on every linked task, since the Tasks page shows the card's name on that link.
+- A public share link for a workstream lists its questions as plain checklist items, because `workstream-share` doesn't know about them.
+
 ## Environment Variables
 
 All `VITE_*` vars must also exist as GitHub repo secrets and be wired into `deploy.yml`.

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { FIELDS as TF, fetchWorkstreamTasks, createTasksBatch, updateTask, deleteTask } from '../lib/tasks'
 import { groupTasks, taskView, TURNOVER_TEMPLATE, turnoverSourceKey } from '../lib/workstreams'
+import { answerNotes } from '../lib/workstreamList'
+import { localYmd } from '../lib/taskDates'
 
 function localToday() {
   const d = new Date()
@@ -54,6 +56,41 @@ export default function useWorkstreamTasks(userId) {
     } catch {
       patch(id, prev)
       toast.error('Could not update the task')
+    }
+  }, [])
+
+  /** Save an answer to a question task and close it. Returns what to pass to restore() for Undo, or null if it failed. */
+  const answer = useCallback(async (id, text) => {
+    const rec = recordsRef.current.find(r => r.id === id)
+    if (!rec) return null
+    const prev = {
+      [TF.STATUS]: rec.fields[TF.STATUS],
+      [TF.COMPLETED_AT]: rec.fields[TF.COMPLETED_AT] ?? null,
+      [TF.NOTES]: rec.fields[TF.NOTES] ?? null,
+    }
+    const today = localYmd()
+    const next = { [TF.STATUS]: 'Done', [TF.COMPLETED_AT]: today, [TF.NOTES]: answerNotes(text, today, rec.fields[TF.NOTES]) }
+    patch(id, next)
+    try {
+      await updateTask(id, next)
+      return { id, fields: prev }
+    } catch {
+      patch(id, prev)
+      toast.error('Could not save your answer')
+      return null
+    }
+  }, [])
+
+  const restore = useCallback(async ({ id, fields }) => {
+    const now = recordsRef.current.find(r => r.id === id)?.fields
+    patch(id, fields)
+    try {
+      await updateTask(id, fields)
+      return true
+    } catch {
+      if (now) patch(id, now)
+      toast.error('Could not undo')
+      return false
     }
   }, [])
 
@@ -128,5 +165,5 @@ export default function useWorkstreamTasks(userId) {
     return addMany(ws, items)
   }, [addMany])
 
-  return { grouped, loading, error, reload: load, toggle, update, remove, add, applyTurnover }
+  return { grouped, loading, error, reload: load, toggle, answer, restore, update, remove, add, applyTurnover }
 }

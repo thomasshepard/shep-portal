@@ -4,6 +4,8 @@ import toast from 'react-hot-toast'
 import { STATUSES, TYPES, OWNERS, workstreamToFormValues, safeUrl } from '../lib/workstreams'
 import WorkstreamTasks from './WorkstreamTasks'
 import WorkstreamShareLinks from './WorkstreamShareLinks'
+import WorkstreamQuestion from './WorkstreamQuestion'
+import { readAnswer } from '../lib/workstreamList'
 import { useAuth } from '../hooks/useAuth'
 
 const inputCls =
@@ -25,17 +27,19 @@ function Field({ label, children }) {
  * Props:
  *   record      — Airtable workstream record or null
  *   saving      — boolean
- *   onSave      — (formValues) => Promise<boolean>  (true = close)
+ *   place       — { position, count } in the list, or null for a Done card
+ *   onSave      — (formValues) => Promise<boolean>  (true = close); formValues.position is the place typed, or ''
+ *   onAnswer    — (record, question, answer) => void
  *   onClose     — () => void
  *   tasks       — { open, done, total } for this workstream
  *   taskActions — actions from useWorkstreamTasks
  *   tasksLoading / tasksError / onRetryTasks — task load state
  */
 export default function WorkstreamDrawer({
-  record, saving, onSave, onClose,
+  record, place, saving, onSave, onClose, onAnswer,
   tasks, taskActions, tasksLoading, tasksError, onRetryTasks,
 }) {
-  const [form, setForm] = useState(() => workstreamToFormValues(record?.fields))
+  const [form, setForm] = useState(() => ({ ...workstreamToFormValues(record?.fields), position: place?.position ? String(place.position) : '' }))
   const [error, setError] = useState('')
   const isNew = !record
   const { session, isAdmin } = useAuth()
@@ -122,15 +126,28 @@ export default function WorkstreamDrawer({
             <WorkstreamShareLinks ws={record} userId={session?.user?.id} />
           </div>
         ) : tab === 'tasks' && !isNew ? (
-          <div className="flex-1 min-h-0">
-            <WorkstreamTasks
-              ws={record}
-              tasks={tasks}
-              actions={taskActions}
-              loading={tasksLoading}
-              error={tasksError}
-              onRetry={onRetryTasks}
-            />
+          <div className="flex-1 min-h-0 flex flex-col">
+            {tasks?.questions?.length > 0 && (
+              <div className="flex-shrink-0 max-h-[45%] overflow-y-auto px-4 pt-3 space-y-2">
+                {tasks.questions.map(q => (q.done ? (
+                  <p key={q.id} className="text-sm text-gray-600">
+                    {q.title} <span className="font-semibold text-gray-900">{readAnswer(q.notes) || 'Closed'}</span>
+                  </p>
+                ) : (
+                  <WorkstreamQuestion key={q.id} question={q} onAnswer={text => onAnswer(record, q, text)} />
+                )))}
+              </div>
+            )}
+            <div className="flex-1 min-h-0">
+              <WorkstreamTasks
+                ws={record}
+                tasks={tasks}
+                actions={taskActions}
+                loading={tasksLoading}
+                error={tasksError}
+                onRetry={onRetryTasks}
+              />
+            </div>
           </div>
         ) : (
           <form onSubmit={submit} className="flex-1 min-h-0 flex flex-col">
@@ -159,6 +176,20 @@ export default function WorkstreamDrawer({
                 </Field>
               </div>
 
+              {form.status !== 'Done' && (
+                <Field label={place?.count ? `Place in the list (1 to ${place.count})` : 'Place in the list'}>
+                  <input
+                    type="number" inputMode="numeric" min={1} className={inputCls}
+                    value={form.position} onChange={set('position')}
+                    placeholder={isNew ? 'Leave blank for the end' : ''}
+                  />
+                </Field>
+              )}
+
+              <Field label="Works today">
+                <textarea className={inputCls} rows={3} value={form.worksToday} onChange={set('worksToday')} />
+              </Field>
+
               <Field label="Next action">
                 <textarea className={inputCls} rows={3} value={form.nextAction} onChange={set('nextAction')} />
               </Field>
@@ -171,6 +202,10 @@ export default function WorkstreamDrawer({
                   <input type="date" className={inputCls} value={form.checkpoint} onChange={set('checkpoint')} />
                 </Field>
               </div>
+
+              <Field label="Last checked">
+                <input type="date" className={inputCls} value={form.lastChecked} onChange={set('lastChecked')} />
+              </Field>
 
               <Field label="Notes">
                 <textarea className={inputCls} rows={6} value={form.notes} onChange={set('notes')} />
