@@ -56,6 +56,11 @@ export class FakeAirtable {
     return structuredClone(this.data)
   }
 
+  // Lease Invoice rows due between two dates, as rent-invoices reads them back.
+  async invoicesBetween(from, to) {
+    return structuredClone(this.data.invoices.filter(r => r.fields['Due Date'] > from && r.fields['Due Date'] < to))
+  }
+
   async createRecord(table, fields) {
     this.writes.push({ op: 'create', table, fields })
     if (table !== LEASE_INVOICE_TABLE) throw new Error(`Rent code may only create Lease Invoice rows, not ${table}`)
@@ -171,7 +176,9 @@ export class FakeStripe {
       }),
       retrieve: async id => {
         self.calls.push('invoices.retrieve')
-        return { ...self.invoices_.get(id) }
+        const inv = self.invoices_.get(id)
+        if (!inv) { const e = new Error(`No such invoice: '${id}'`); e.statusCode = 404; throw e }
+        return { ...inv }
       },
       finalizeInvoice: async id => {
         self.calls.push('invoices.finalizeInvoice')

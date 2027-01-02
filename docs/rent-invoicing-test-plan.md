@@ -16,6 +16,7 @@ Cases marked **phase 2** need code that isn't built yet. They are in the test fi
 | T1 | Send and pay with the Stripe test bank account; row goes open, processing, paid, with amount and date paid | Works | Yes | Steps 5 to 7 |
 | T1 | Late or repeated Stripe events never move a paid row backwards | Works | Yes | No |
 | T2 | Same Run Key sent twice makes nothing new (second press, same key twice in one send, two tabs with Stripe search lagging) | Works | Yes | Step 8 |
+| T2 | The same month's rent goes out once when a lease moves between lease billing and billing rows, a row is replaced or edited, the due day moves, or two sends run together; a voided invoice, the other payer's share and the next month still go out | Works | Yes (`rentDoubleBilling.test.mjs`) | No |
 | T2 | Two tabs sending at once leave one Airtable row | **Small gap**: Stripe still has one invoice, but the second tab adds a second Lease Invoice row. One tab is safe (Send is disabled while sending) | todo | No |
 | T2 | A send that stopped after Stripe finalized the invoice can be finished in the portal | **Small gap**: the row waits under Open invoices as `draft` with the reason; press Send on that invoice in Stripe | todo | No |
 | T3 | Failed ACH payment marks the row `failed`; paying again from the same link goes processing then paid | Works | Yes | Step 6 |
@@ -114,7 +115,7 @@ Stripe test mode, Payments, open the $1,100 payment, **Refund** in full. Expect 
 
 ### Step 10. Dispute (T7)
 
-1. In Airtable, change the TEST Rent Schedule row's **Due Day** from 24 to 25 (a new month key, so a new invoice). Refresh the Rent tab: one TEST row due Dec 25.
+1. In Airtable, change the TEST Rent Schedule row's **Due Day** from 24 to 25 (a new month key, so a new invoice). Refresh the Rent tab: one TEST row due Dec 25, with an amber note that the Dec 24 rent already went out. That note is right, and the send box shows it again before you confirm.
 2. Send it, then pay with routing `110000000`, account `000555555559` (Stripe's dispute test account).
 3. Expect `paid`, then `disputed`.
 4. Set Due Day back to 24.

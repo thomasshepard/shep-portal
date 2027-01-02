@@ -4,6 +4,7 @@ import { buildPreview } from '../_shared/rentPreview.js'
 import { centralToday } from '../_shared/rentMath.js'
 import { getStripeClientForAccount, STRIPE_ACCOUNTS } from '../_shared/stripeAccounts.ts'
 import { sendRentInvoices } from '../_shared/rentSend.js'
+import { addDays } from '../_shared/rentMath.js'
 
 const AIRTABLE_PAT = Deno.env.get('AIRTABLE_PAT') ?? ''
 const PM_BASE = 'appeuX9BHNgVXxdYZ'
@@ -23,13 +24,14 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type'
 }
 
-async function listAll(tableId: string): Promise<any[]> {
+async function listAll(tableId: string, filterByFormula = ''): Promise<any[]> {
   const allRecords: any[] = []
   let offset: string | null = null
 
   while (true) {
     const url = new URL(`https://api.airtable.com/v0/${PM_BASE}/${tableId}`)
     if (offset) url.searchParams.set('offset', offset)
+    if (filterByFormula) url.searchParams.set('filterByFormula', filterByFormula)
 
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${AIRTABLE_PAT}` }
@@ -98,6 +100,12 @@ async function updateRecord(table: string, id: string, fields: Record<string, un
   }
 }
 
+// Lease Invoice rows due between two dates, read fresh. A day wider on each side
+// than asked: rentBilled.js does the exact comparison.
+async function invoicesBetween(from: string, to: string) {
+  return listAll(TABLES.invoices, `AND(IS_AFTER({Due Date}, '${addDays(from, -2)}'), IS_BEFORE({Due Date}, '${addDays(to, 2)}'))`)
+}
+
 function stripeFor(account: string) {
   if (!account || !(account in STRIPE_ACCOUNTS)) {
     throw new Error('No rent Stripe account for this property')
@@ -146,7 +154,7 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'send') {
-      const { runKeys, expectedCents } = body
+      const { runKeys, expectedCents, acceptedWarnings } = body
       if (!Array.isArray(runKeys) || runKeys.length === 0 || runKeys.length > 50 || runKeys.some(k => typeof k !== 'string')) {
         return new Response(
           JSON.stringify({ error: 'runKeys must be a list of 1 to 50 run keys' }),
@@ -157,9 +165,10 @@ Deno.serve(async (req) => {
       const result = await sendRentInvoices({
         runKeys,
         expectedCents: expectedCents ?? {},
+        acceptedWarnings: Array.isArray(acceptedWarnings) ? acceptedWarnings : [],
         data,
         today: centralToday(),
-        deps: { stripeFor, createRecord, updateRecord },
+        deps: { stripeFor, createRecord, updateRecord, invoicesBetween },
       })
       return new Response(
         JSON.stringify(result),
