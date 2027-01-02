@@ -8,9 +8,12 @@ import { fetchAllRecords, createRecord, updateRecord } from '../lib/airtable'
 import {
   WS_BASE_ID, WS_TABLE, WF, STATUSES, TYPES, OWNERS, TYPE_COLORS, OWNER_COLORS,
   funnelCounts, checkpointState, fmtCheckpoint, formValuesToPayload, safeUrl, EMPTY_TASKS,
+  changeById, savePriorities,
 } from '../lib/workstreams'
+import { LIST_GROUPS, NOT_YET, answerChange, changeByName, lastPriority, openInOrder, placeAt } from '../lib/workstreamList'
 import LoadingSpinner from '../components/LoadingSpinner'
 import WorkstreamDrawer from '../components/WorkstreamDrawer'
+import WorkstreamList from '../components/WorkstreamList'
 import { TaskCheck, ProgressBar } from '../components/WorkstreamTasks'
 
 const COLUMN_STYLE = {
@@ -24,6 +27,11 @@ const CHECKPOINT_CLS = {
   overdue: 'bg-red-100 text-red-700 font-semibold',
   soon: 'bg-amber-100 text-amber-800 font-semibold',
   ok: 'bg-gray-100 text-gray-600',
+}
+
+const VIEW_KEY = 'workstreams:view'
+function savedView() {
+  try { return localStorage.getItem(VIEW_KEY) === 'board' ? 'board' : 'list' } catch { return 'list' }
 }
 
 function sortByCheckpoint(a, b) {
@@ -245,6 +253,9 @@ export default function Workstreams() {
   const [records, setRecords] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [view, setView] = useState(savedView)
+  const [listType, setListType] = useState('Coding')
+  const [who, setWho] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
   const [ownerFilter, setOwnerFilter] = useState('')
   const [collapsed, setCollapsed] = useState({ Done: true })
@@ -272,7 +283,26 @@ export default function Workstreams() {
     setSearchParams({}, { replace: true })
   }, [deepLinkId, loading, records, setSearchParams])
 
-  const tasksFor = id => wt.grouped[id] || EMPTY_TASKS
+  const tasksFor = useCallback(id => wt.grouped[id] || EMPTY_TASKS, [wt.grouped])
+
+  function chooseView(v) {
+    setView(v)
+    try { localStorage.setItem(VIEW_KEY, v) } catch { /* private mode */ }
+  }
+
+  function undoToast(message, onUndo) {
+    toast(t => (
+      <span className="flex items-center gap-3 text-sm">
+        <span>{message}</span>
+        <button
+          className="font-semibold text-blue-600 min-h-[44px] px-1"
+          onClick={() => { onUndo(); toast.dismiss(t.id) }}
+        >
+          Undo
+        </button>
+      </span>
+    ), { duration: 7000 })
+  }
 
   function toggleFromCard(task) {
     wt.toggle(task.id, true)
@@ -302,6 +332,13 @@ export default function Workstreams() {
     return map
   }, [filtered])
 
+  const places = useMemo(
+    () => Object.fromEntries(openInOrder(records).map((r, i) => [r.id, i + 1])),
+    [records]
+  )
+  const openCount = Object.keys(places).length
+  const listRecords = useMemo(() => records.filter(r => !listType || r.fields?.Type === listType), [records, listType])
+
   const overdue = filtered.filter(r => checkpointState(r.fields) === 'overdue')
   const attention = filtered
     .filter(r => r.fields?.Status !== 'Done' && (r.fields?.Status === 'Blocked' || checkpointState(r.fields) === 'overdue'))
@@ -309,6 +346,45 @@ export default function Workstreams() {
 
   const patchLocal = (id, fields) =>
     setRecords(prev => prev.map(r => (r.id === id ? { ...r, fields: { ...r.fields, ...fields } } : r)))
+
+  // Write a card change and show it right away; puts the card back if Airtable refuses.
+  async function saveChange(id, next, prev) {
+    patchLocal(id, changeByName(next))
+    const { error } = await updateRecord(WS_TABLE, id, changeById(next), WS_BASE_ID)
+    if (!error) return true
+    patchLocal(id, changeByName(prev))
+    return false
+  }
+
+  async function handleAnswer(ws, question, text) {
+    const rec = records.find(r => r.id === ws.id) || ws
+    const { next, prev } = answerChange(rec, records, text)
+    if (text === NOT_YET) {
+      if (await saveChange(rec.id, next, prev)) undoToast('Moved to the end of your list', () => saveChange(rec.id, prev, next))
+      else toast.error('Could not move the card')
+      return
+    }
+    const undo = await wt.answer(question.id, text)
+    if (!undo) return
+    const moved = await saveChange(rec.id, next, prev)
+    if (!moved) toast.error('Your answer is saved, but the card did not move')
+    undoToast('Answer saved. Anything going live still needs your OK in chat.', async () => {
+      if (await wt.restore(undo) && moved) saveChange(rec.id, prev, next)
+    })
+  }
+
+  async function moveToPlace(rec, rows, position) {
+    const updates = placeAt(openInOrder(rows), rec.id, position)
+    if (!updates.length) return
+    const before = Object.fromEntries(rows.map(r => [r.id, r.fields?.Priority ?? null]))
+    updates.forEach(u => patchLocal(u.id, { Priority: u.priority }))
+    try {
+      await savePriorities(updates)
+    } catch (e) {
+      updates.forEach(u => patchLocal(u.id, { Priority: before[u.id] }))
+      toast.error('Saved, but the card did not move: ' + e.message)
+    }
+  }
 
   async function moveTo(id, status) {
     const rec = records.find(r => r.id === id)
@@ -333,6 +409,7 @@ export default function Workstreams() {
 
   async function handleSave(form) {
     const payload = formValuesToPayload(form)
+    const position = Number.parseInt(form.position, 10)
     setSaving(true)
     try {
       if (drawer.record) {
@@ -340,11 +417,15 @@ export default function Workstreams() {
         if (error) { toast.error('Save failed: ' + error); return false }
         setRecords(prev => prev.map(r => (r.id === data.id ? data : r)))
         toast.success('Saved')
+        if (position && position !== places[data.id] && form.status !== 'Done') {
+          await moveToPlace(data, records.map(r => (r.id === data.id ? data : r)), position)
+        }
       } else {
-        const { data, error } = await createRecord(WS_TABLE, payload, WS_BASE_ID)
+        const { data, error } = await createRecord(WS_TABLE, { ...payload, [WF.priority]: lastPriority(records) }, WS_BASE_ID)
         if (error) { toast.error('Create failed: ' + error); return false }
         setRecords(prev => [...prev, data])
         toast.success('Workstream added')
+        if (position) await moveToPlace(data, [...records, data], position)
       }
       return true
     } finally {
@@ -374,6 +455,19 @@ export default function Workstreams() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-900">Workstreams</h1>
+        <div className="flex rounded-lg border border-gray-300 bg-white overflow-hidden" role="group" aria-label="View">
+          {[['list', 'List'], ['board', 'Board']].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => chooseView(key)}
+              aria-pressed={view === key}
+              className={`min-h-[44px] px-5 text-sm font-semibold ${view === key ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <button
           onClick={() => setDrawer({ record: null })}
           className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700"
@@ -382,6 +476,39 @@ export default function Workstreams() {
         </button>
       </div>
 
+      {view === 'list' ? (
+        <>
+          <div className="flex gap-2">
+            <select aria-label="Filter by type" value={listType} onChange={e => setListType(e.target.value)} className={selectCls}>
+              <option value="">All types</option>
+              {TYPES.map(t => <option key={t}>{t}</option>)}
+            </select>
+            <select aria-label="Filter by who has the next move" value={who} onChange={e => setWho(e.target.value)} className={selectCls}>
+              <option value="">Everyone</option>
+              {LIST_GROUPS.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+              <option value="moved">Moved today</option>
+            </select>
+          </div>
+          {wt.error && (
+            <p className="text-sm text-red-600">
+              Couldn’t load tasks and questions.{' '}
+              <button type="button" onClick={wt.reload} className="min-h-[44px] font-semibold underline">Try again</button>
+            </p>
+          )}
+          {wt.loading ? <LoadingSpinner /> : (
+            <WorkstreamList
+              records={listRecords}
+              places={places}
+              who={who}
+              tasksFor={tasksFor}
+              showType={!listType}
+              onOpen={rec => setDrawer({ record: rec })}
+              onAnswer={handleAnswer}
+            />
+          )}
+        </>
+      ) : (
+      <>
       <div className="flex flex-wrap gap-2">
         <SummaryChip label="Active" value={byStatus.Active.length} tone="green" />
         <SummaryChip label="Waiting" value={byStatus.Waiting.length} tone="yellow" />
@@ -455,10 +582,15 @@ export default function Workstreams() {
         </div>
       )}
 
+      </>
+      )}
+
       {drawer && (
         <WorkstreamDrawer
           key={drawer.record?.id || 'new'}
-          record={drawer.record}
+          record={records.find(r => r.id === drawer.record?.id) || drawer.record}
+          place={{ position: places[drawer.record?.id], count: drawer.record ? openCount : openCount + 1 }}
+          onAnswer={handleAnswer}
           saving={saving}
           onSave={handleSave}
           onClose={() => setDrawer(null)}

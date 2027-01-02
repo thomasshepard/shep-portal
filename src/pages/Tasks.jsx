@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useContext, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Plus, ChevronLeft, ChevronDown, Star, Trash2, ExternalLink, Copy, Check, Search, X, Maximize2, Mail, Bot, Calendar, Tag, AtSign } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
@@ -10,6 +10,11 @@ import { notify } from '../lib/notifications'
 import { resolveActionUrl } from '../lib/actionUrl'
 import TaskDrawer from '../components/TaskDrawer'
 import TaskCatchUp from '../components/TaskCatchUp'
+import TaskQuestions from '../components/TaskQuestions'
+import { WorkstreamNames } from '../components/workstreamNames'
+import { fetchAllRecords, updateRecord } from '../lib/airtable'
+import { WS_BASE_ID, WS_TABLE, changeById, taskView } from '../lib/workstreams'
+import { NOT_YET, answerChange, answerNotes, byPriority, changeByName, isQuestionKey } from '../lib/workstreamList'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const safeStr = (v) => (v == null ? '' : String(v))
@@ -386,6 +391,7 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
   const body      = safeStr(task.fields[FIELDS.BODY])
   const actionLink = resolveActionUrl(task.fields[FIELDS.ACTION_URL], import.meta.env.BASE_URL)
   const isStarred = task.fields[FIELDS.TODAY] === true
+  const workstreamName = useContext(WorkstreamNames)[task.fields[FIELDS.WORKSTREAM]]
   const isDone    = status === 'Done'
   const completedLabel = isDone ? fmtCompletedDate(safeStr(task.fields[FIELDS.COMPLETED_AT])) : null
 
@@ -563,7 +569,7 @@ function TaskCard({ task, flashStatus, isJustAdded, nudgeNotes, onStatusChange, 
               className={`text-[11px] font-medium flex items-center gap-0.5 ${MODULE_TEXT[module] || 'text-slate-500'}`}
               onClick={e => e.stopPropagation()}
             >
-              Open {actionLink.external && <ExternalLink size={10} />}
+              {workstreamName || 'Open'} {actionLink.external && <ExternalLink size={10} />}
             </a>
           )}
         </div>
@@ -847,6 +853,7 @@ function TaskListRow({ task, flashStatus, onOpen, onStatusChange, onStarToggle }
   const dueStr    = safeStr(task.fields[FIELDS.DUE_DATE])
   const actionLink = resolveActionUrl(task.fields[FIELDS.ACTION_URL], import.meta.env.BASE_URL)
   const isStarred = task.fields[FIELDS.TODAY] === true
+  const workstreamName = useContext(WorkstreamNames)[task.fields[FIELDS.WORKSTREAM]]
   const chip      = dueDateChip(dueStr)
 
   function handleCircle(e) {
@@ -858,7 +865,7 @@ function TaskListRow({ task, flashStatus, onOpen, onStatusChange, onStarToggle }
   return (
     <div
       id={`task-${task.id}`}
-      className="group grid grid-cols-[4px_28px_minmax(0,1fr)_6.5rem_7rem_3.5rem] items-center gap-2 pr-3 py-1.5 hover:bg-slate-50"
+      className="group grid grid-cols-[4px_28px_minmax(0,1fr)_6.5rem_7rem_8rem] items-center gap-2 pr-3 py-1.5 hover:bg-slate-50"
     >
       <div className={`self-stretch rounded-r ${MODULE_ACCENT[module] || MODULE_ACCENT['Manual']}`} />
       <CompleteCircle status={status} flashStatus={flashStatus} onClick={handleCircle} />
@@ -891,9 +898,10 @@ function TaskListRow({ task, flashStatus, onOpen, onStatusChange, onStarToggle }
         <a
           href={actionLink.href}
           {...(actionLink.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
-          className="justify-self-end text-[11px] font-medium flex items-center gap-0.5 text-slate-500 hover:text-slate-800"
+          title={workstreamName}
+          className="justify-self-end max-w-full text-[11px] font-medium flex items-center gap-0.5 text-slate-500 hover:text-slate-800"
         >
-          Open {actionLink.external && <ExternalLink size={10} />}
+          <span className="truncate">{workstreamName || 'Open'}</span> {actionLink.external && <ExternalLink size={10} />}
         </a>
       ) : <span />}
     </div>
@@ -985,7 +993,9 @@ function ColEmpty({ colKey, onAdd }) {
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function Tasks() {
-  const { session, isAdmin } = useAuth()
+  const { session, isAdmin, permissions } = useAuth()
+  const canWorkstreams = !!permissions?.can_view_workstreams
+  const [wsRecords, setWsRecords] = useState([])
   const { taskId }  = useParams()
   const navigate    = useNavigate()
 
@@ -1037,6 +1047,73 @@ export default function Tasks() {
   }
 
   useEffect(() => { loadTasks() }, [viewingUserId]) // eslint-disable-line
+
+  // Workstream names for task rows, and the cards behind "Questions for you".
+  // If this fails the page still works: rows say "Open" and questions stay in the list.
+  useEffect(() => {
+    if (!canWorkstreams) return
+    let live = true
+    fetchAllRecords(WS_TABLE, {}, WS_BASE_ID).then(({ data }) => { if (live) setWsRecords(data || []) })
+    return () => { live = false }
+  }, [canWorkstreams])
+
+  const wsNames = useMemo(() => Object.fromEntries(wsRecords.map(r => [r.id, r.fields?.Name || ''])), [wsRecords])
+
+  // Open questions get their own section, on your own list only.
+  const questionItems = useMemo(() => {
+    if (viewingUserId !== userId) return []
+    const byId = Object.fromEntries(wsRecords.map(r => [r.id, r]))
+    return allTasks
+      .map(taskView)
+      .filter(q => !q.done && isQuestionKey(q.sourceKey) && byId[q.workstream] && byId[q.workstream].fields?.Status !== 'Done')
+      .map(question => ({ question, workstream: byId[question.workstream] }))
+      .sort((a, b) => byPriority(a.workstream, b.workstream))
+  }, [allTasks, wsRecords, viewingUserId, userId])
+  const questionIds = new Set(questionItems.map(i => i.question.id))
+
+  const patchWs = (id, change) =>
+    setWsRecords(prev => prev.map(r => (r.id === id ? { ...r, fields: { ...r.fields, ...changeByName(change) } } : r)))
+  const patchTask = (id, fields) =>
+    setAllTasks(prev => prev.map(t => (t.id === id ? { ...t, fields: { ...t.fields, ...fields } } : t)))
+
+  async function saveWs(id, next, prev) {
+    patchWs(id, next)
+    const { error: e } = await updateRecord(WS_TABLE, id, changeById(next), WS_BASE_ID)
+    if (e) patchWs(id, prev)
+    return !e
+  }
+
+  async function handleAnswerQuestion({ question, workstream }, text) {
+    const { next, prev } = answerChange(workstream, wsRecords, text)
+    if (text === NOT_YET) {
+      if (await saveWs(workstream.id, next, prev)) {
+        showToast('Moved to the end', { actionLabel: 'Undo', duration: 7000, onAction: () => saveWs(workstream.id, prev, next) })
+      } else showToast('Failed to save')
+      return
+    }
+    const today = localYmd()
+    const before = allTasks.find(t => t.id === question.id)?.fields || {}
+    const done = { [FIELDS.STATUS]: 'Done', [FIELDS.COMPLETED_AT]: today, [FIELDS.NOTES]: answerNotes(text, today, question.notes) }
+    const open = {
+      [FIELDS.STATUS]: before[FIELDS.STATUS] || 'To Do',
+      [FIELDS.COMPLETED_AT]: before[FIELDS.COMPLETED_AT] ?? null,
+      [FIELDS.NOTES]: before[FIELDS.NOTES] ?? null,
+    }
+    patchTask(question.id, done)
+    try { await updateTask(question.id, done) }
+    catch { patchTask(question.id, open); showToast('Could not save your answer'); return }
+    const moved = await saveWs(workstream.id, next, prev)
+    showToast(moved ? 'Answer saved' : 'Answer saved, card not moved', {
+      actionLabel: 'Undo',
+      duration: 7000,
+      onAction: async () => {
+        patchTask(question.id, open)
+        try { await updateTask(question.id, open) }
+        catch { patchTask(question.id, done); showToast('Could not undo'); return }
+        if (moved) saveWs(workstream.id, prev, next)
+      },
+    })
+  }
 
   async function handleRemind() {
     if (!viewingUserId || viewingUserId === userId) return
@@ -1123,7 +1200,7 @@ export default function Tasks() {
   }
 
   function byStatus(status) {
-    let tasks = allTasks.filter(t => safeStr(t.fields[FIELDS.STATUS]) === status)
+    let tasks = allTasks.filter(t => safeStr(t.fields[FIELDS.STATUS]) === status && !questionIds.has(t.id))
     if (filter === 'today') tasks = tasks.filter(t => t.fields[FIELDS.TODAY] === true)
     else if (filter !== 'All') tasks = tasks.filter(t => safeStr(t.fields[FIELDS.MODULE]) === filter)
     return tasks.sort((a, b) =>
@@ -1723,7 +1800,12 @@ export default function Tasks() {
       )}
 
       {!error && (
-        <>
+        <WorkstreamNames.Provider value={wsNames}>
+          {!isSearching && filter === 'All' && questionItems.length > 0 && (
+            <div className={`px-3 md:px-6 pt-3 max-w-6xl mx-auto ${activeCol === 'todo' ? '' : 'hidden md:block'}`}>
+              <TaskQuestions items={questionItems} onAnswer={handleAnswerQuestion} />
+            </div>
+          )}
           {/* ── Mobile: single-column tabbed ──────────────────────────────── */}
           {isSearching && (
             <div className="px-3 md:px-6 pt-3 pb-24 md:pb-8">
@@ -1799,7 +1881,7 @@ export default function Tasks() {
             ))}
           </div>
           )}
-        </>
+        </WorkstreamNames.Provider>
       )}
 
       {showAdd && (

@@ -1,5 +1,7 @@
-import { PM_BASE_ID } from './airtable'
+import { PM_BASE_ID, airtableFetch } from './airtable'
 import { FIELDS as TF } from './tasks'
+import { chunk } from './taskDates'
+import { isQuestionKey } from './workstreamList'
 
 // Workstreams live in the Property Management base (they link to Rental Units).
 export const WS_BASE_ID = PM_BASE_ID
@@ -18,13 +20,17 @@ export const WF = {
   notes: 'fldtKDK5yH4VmvuKT',
   sessionUrl: 'fldN7wCWxu7v1jxAF',
   sessionName: 'fldL02ohmqLR6bSHw',
+  priority: 'fldmefMMZdQRwXOuF',      // list order, low first; set through placeAt() in workstreamList.js
+  worksToday: 'fldtHPXToa5CC4IHX',
+  lastChecked: 'fld99eCVO5WEXpLkI',
 }
 
 export const STATUSES = ['Active', 'Waiting', 'Blocked', 'Done']
-export const TYPES = ['Vacancy', 'Flip', 'Acquisition', 'Compliance', 'Business', 'Admin']
+export const TYPES = ['Coding', 'Vacancy', 'Flip', 'Acquisition', 'Compliance', 'Business', 'Admin']
 export const OWNERS = ['Thomas', 'Janine', 'Claude', 'Muse']
 
 export const TYPE_COLORS = {
+  Coding: 'bg-violet-100 text-violet-700',
   Vacancy: 'bg-blue-100 text-blue-700',
   Flip: 'bg-orange-100 text-orange-700',
   Acquisition: 'bg-purple-100 text-purple-700',
@@ -102,6 +108,8 @@ export function workstreamToFormValues(fields) {
     waitingOn: fields?.['Waiting On'] || '',
     checkpoint: fields?.['Next Checkpoint'] || '',
     notes: fields?.Notes || '',
+    worksToday: fields?.['Works Today'] || '',
+    lastChecked: fields?.['Last Checked'] || '',
     sessionName: fields?.['Claude Session Name'] || '',
     sessionUrl: fields?.['Claude Session URL'] || '',
   }
@@ -119,8 +127,29 @@ export function formValuesToPayload(v) {
     [WF.waitingOn]: clearable(v.waitingOn),
     [WF.checkpoint]: clearable(v.checkpoint),
     [WF.notes]: clearable(v.notes),
+    [WF.worksToday]: clearable(v.worksToday),
+    [WF.lastChecked]: clearable(v.lastChecked),
     [WF.sessionName]: clearable(v.sessionName),
     [WF.sessionUrl]: clearable(v.sessionUrl?.trim()),
+  }
+}
+
+/** A change from answerChange (workstreamList.js) keyed by field ID, for writing. */
+export function changeById(change) {
+  return Object.fromEntries(Object.entries(change).map(([k, v]) => [WF[k], v]))
+}
+
+/** Save new priorities ([{ id, priority }] from placeAt), 10 cards per request. Throws on failure. */
+export async function savePriorities(updates) {
+  for (const group of chunk(updates, 10)) {
+    const res = await airtableFetch(`https://api.airtable.com/v0/${WS_BASE_ID}/${WS_TABLE}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ records: group.map(u => ({ id: u.id, fields: { [WF.priority]: u.priority } })), typecast: true }),
+    })
+    if (!res.ok) {
+      const json = await res.json().catch(() => null)
+      throw new Error(json?.error?.message || `HTTP ${res.status}`)
+    }
   }
 }
 
@@ -152,6 +181,8 @@ export function taskView(t) {
     done: f[TF.STATUS] === 'Done',
     due: f[TF.DUE_DATE] || '',
     notes: f[TF.NOTES] || '',
+    body: f[TF.BODY] || '',
+    completedAt: f[TF.COMPLETED_AT] || '',
     order: typeof f[TF.WS_ORDER] === 'number' ? f[TF.WS_ORDER] : Number.MAX_SAFE_INTEGER,
     sourceKey: f[TF.SOURCE_KEY] || '',
     workstream: f[TF.WORKSTREAM] || '',
@@ -165,21 +196,22 @@ export function byOrder(a, b) {
   return a.order - b.order || (a.created < b.created ? -1 : a.created > b.created ? 1 : 0)
 }
 
-/** { [workstreamId]: { open: TaskView[], done: TaskView[], total } } */
+/** { [workstreamId]: { open: TaskView[], done: TaskView[], questions: TaskView[], total } }. Questions don't count as checklist items. */
 export function groupTasks(records) {
   const map = {}
   for (const r of records) {
     const v = taskView(r)
     if (!v.workstream) continue
-    const g = (map[v.workstream] ||= { open: [], done: [], total: 0 })
+    const g = (map[v.workstream] ||= { open: [], done: [], questions: [], total: 0 })
+    if (isQuestionKey(v.sourceKey)) { g.questions.push(v); continue }
     ;(v.done ? g.done : g.open).push(v)
     g.total++
   }
-  for (const g of Object.values(map)) { g.open.sort(byOrder); g.done.sort(byOrder) }
+  for (const g of Object.values(map)) { g.open.sort(byOrder); g.done.sort(byOrder); g.questions.sort(byOrder) }
   return map
 }
 
-export const EMPTY_TASKS = { open: [], done: [], total: 0 }
+export const EMPTY_TASKS = { open: [], done: [], questions: [], total: 0 }
 
 /** Only allow http(s) links out to a new tab. */
 export function safeUrl(u) {
