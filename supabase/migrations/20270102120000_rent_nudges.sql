@@ -22,9 +22,9 @@ create table if not exists public.rent_nudges (
   -- What each status means: supabase/functions/_shared/rentNudges.js
   status           text not null default 'pending'
                    check (status in ('pending', 'approved', 'sent', 'skipped', 'cancelled', 'closed')),
-  opened_at        timestamptz,               -- the email draft was opened in a mail app
+  opened_at        timestamptz,               -- he opened the email or copied the text
   decided_at       timestamptz,
-  decided_by       uuid references auth.users(id),
+  decided_by       uuid references auth.users(id) on delete set null,
   created_at       timestamptz not null default now(),
   -- The same reminder can never exist twice.
   unique (run_key, stage)
@@ -33,6 +33,7 @@ create table if not exists public.rent_nudges (
 alter table public.rent_nudges enable row level security;
 
 -- Admin only: tenant names, emails and phone numbers.
+drop policy if exists "rent_nudges admin all" on public.rent_nudges;
 create policy "rent_nudges admin all" on public.rent_nudges
   for all using (is_admin()) with check (is_admin());
 
@@ -45,5 +46,9 @@ create table if not exists public.rent_nudge_optouts (
 
 alter table public.rent_nudge_optouts enable row level security;
 
+drop policy if exists "rent_nudge_optouts admin all" on public.rent_nudge_optouts;
 create policy "rent_nudge_optouts admin all" on public.rent_nudge_optouts
   for all using (is_admin()) with check (is_admin());
+
+-- The policies above still decide which signed-in users get through.
+grant select, insert, update, delete on public.rent_nudges, public.rent_nudge_optouts to authenticated;

@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import toast from 'react-hot-toast'
-import { syncNudges, approveNudge, skipNudge, markNudgeSent, noteNudgeOpened, setReminders, NOT_SET_UP } from '../lib/rentNudges'
+import { syncNudges, approveNudge, skipNudge, markNudgeSent, takeNudge, setReminders, NOT_SET_UP } from '../lib/rentNudges'
 import { centralToday } from '../lib/rentInvoices'
 import { fmtCurrency, fmtDate } from '../lib/airtable'
 
@@ -28,11 +28,12 @@ function NudgeCard({ n, onChanged }) {
       onChanged()
     }
   }
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(final); toast.success('Copied') } catch { toast.error('Could not copy') }
-  }
-  // Opening isn't sending, but he may send it from there, so remember it.
-  const opened = () => run(() => noteNudgeOpened(n))
+  const open = link => run(async () => { await takeNudge(n); window.location.href = link })
+  const copy = () => run(async () => {
+    await takeNudge(n)
+    try { await navigator.clipboard.writeText(final) } catch { throw new Error('Could not copy. Select the text above instead.') }
+    toast.success('Copied')
+  })
 
   return (
     <div className="p-4 border border-gray-100 rounded-lg space-y-3">
@@ -69,22 +70,24 @@ function NudgeCard({ n, onChanged }) {
       )}
       {approved && (
         <>
-          {n.opened_at && <p className="text-sm text-amber-700">You opened this on {fmtDate(centralToday(new Date(n.opened_at)))}. If it went out, tap I sent it so it isn&apos;t sent twice.</p>}
+          {n.opened_at && (
+            <p className="text-sm text-amber-700">
+              You opened or copied this on {fmtDate(centralToday(new Date(n.opened_at)))}. If it went out, tap I sent it so it isn&apos;t sent twice.
+            </p>
+          )}
           <div className="flex gap-2 flex-wrap">
-            {n.email && !n.opened_at && (
-              <a
-                href={`mailto:${n.email}?subject=${encodeURIComponent(n.subject)}&body=${encodeURIComponent(final)}`}
-                onClick={opened}
-                className={PRIMARY}
+            {n.opened_at && <button disabled={busy} onClick={() => run(() => markNudgeSent(n))} className={PRIMARY}>I sent it</button>}
+            {n.email && (
+              <button
+                disabled={busy}
+                onClick={() => open(`mailto:${n.email}?subject=${encodeURIComponent(n.subject)}&body=${encodeURIComponent(final)}`)}
+                className={n.opened_at ? PLAIN : PRIMARY}
               >
-                Open email
-              </a>
+                {n.opened_at ? 'Open again' : 'Open email'}
+              </button>
             )}
-            <button disabled={busy} onClick={() => run(() => markNudgeSent(n))} className={n.opened_at || !n.email ? PRIMARY : PLAIN}>I sent it</button>
-            <button onClick={copy} className={PLAIN}>Copy text</button>
-            {n.phone && !n.opened_at && (
-              <a href={`sms:${n.phone}?&body=${encodeURIComponent(final)}`} onClick={opened} className={PLAIN}>Text instead</a>
-            )}
+            <button disabled={busy} onClick={copy} className={PLAIN}>Copy text</button>
+            {n.phone && <button disabled={busy} onClick={() => open(`sms:${n.phone}?&body=${encodeURIComponent(final)}`)} className={PLAIN}>Text instead</button>}
             <button disabled={busy} onClick={() => run(() => skipNudge(n))} className={PLAIN}>Skip</button>
           </div>
         </>
@@ -153,22 +156,23 @@ export default function RentNudgesPanel() {
       </h2>
       {error === NOT_SET_UP ? (
         <p className="text-sm text-gray-500">Not set up yet. Run the rent_nudges SQL file in Supabase first.</p>
-      ) : error ? (
-        // Old drafts could be for rent that is paid by now, so none are shown.
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-sm text-red-700">Could not check the rent: {error}</p>
-          <button onClick={load} className="text-sm text-red-700 hover:underline flex-shrink-0">Try again</button>
-        </div>
       ) : (
         <>
           <p className="text-xs text-gray-400 mb-4">
-            Drafts only. You send them yourself. If a tenant paid by check, mark the invoice paid in Stripe first.
+            Drafts only. You send them yourself. If a tenant paid by check, mark the invoice paid in Stripe first. If the last grace day was a holiday, wait a day before a notice that names a late fee.
           </p>
-          {nudges.length === 0 && <p className="text-gray-500 text-sm py-4 text-center">No reminders waiting.</p>}
-          <div className="space-y-3">
+          {error && (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4 flex items-center justify-between gap-3">
+              <p className="text-sm text-red-700">Could not check the rent: {error}</p>
+              <button onClick={load} className="text-sm text-red-700 hover:underline flex-shrink-0">Try again</button>
+            </div>
+          )}
+          {data && nudges.length === 0 && <p className="text-gray-500 text-sm py-4 text-center">No reminders waiting.</p>}
+          {/* Off after a failed check, but still there so a half-typed edit isn't lost */}
+          <fieldset disabled={!!error} className={`space-y-3 min-w-0 ${error ? 'opacity-50' : ''}`}>
             {nudges.map(n => <NudgeCard key={n.id + n.status + n.body} n={n} onChanged={load} />)}
-          </div>
-          <ReminderSwitches tenants={data.tenants} onChanged={load} />
+          </fieldset>
+          {data && <ReminderSwitches tenants={data.tenants} onChanged={load} />}
         </>
       )}
     </div>

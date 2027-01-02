@@ -62,11 +62,13 @@ function feeTerms(unit, scheduleRow, unpaidCents, dueDate) {
 // together. Rows with no Run Key are older hand-made invoices whose status
 // nothing keeps up to date: no reminders for those.
 function rentByKey(invoices) {
+  const rent = invoices.filter(r => r.fields['Run Key'] && r.fields.Kind === 'Rent')
+  const voided = new Set(rent.filter(r => r.fields.Status === 'void').map(r => r.fields['Stripe Invoice ID']).filter(Boolean))
   const out = new Map()
-  for (const r of invoices) {
+  for (const r of rent) {
     const f = r.fields
-    if (!f['Run Key'] || f.Kind !== 'Rent' || f.Status === 'void') continue
-    if (f.Status === 'draft' && !f['Stripe Invoice ID']) continue
+    // A draft row was never sent. If its twin was, the twin says how it stands.
+    if (f.Status === 'void' || f.Status === 'draft' || voided.has(f['Stripe Invoice ID'])) continue
     if (!out.has(f['Run Key'])) out.set(f['Run Key'], [])
     out.get(f['Run Key']).push(r)
   }

@@ -37,13 +37,16 @@ export async function syncNudges() {
     must(await supabase.from('rent_nudges').upsert(create, { onConflict: 'run_key,stage', ignoreDuplicates: true }))
   }
   for (const { id, from, patch } of update) {
-    must(await supabase.from('rent_nudges').update(patch).eq('id', id).eq('status', from))
+    const q = supabase.from('rent_nudges').update(patch).eq('id', id).eq('status', from)
+    // He may have opened the email since the read above. Then it never starts over.
+    must(await (patch.status === 'pending' ? q.is('opened_at', null) : q))
   }
 
   const nudges = must(await supabase.from('rent_nudges').select('*').in('status', ['pending', 'approved']).order('due_date'))
   const payers = new Set([
     ...leases.filter(l => l.fields.Status !== 'Closed').flatMap(l => l.fields['Tenant Management'] || []),
     ...schedule.flatMap(s => s.fields.Payer || []),
+    ...invoices.filter(i => i.fields['Run Key']).flatMap(i => i.fields.Tenant || []),
     ...optOuts,
   ])
   return {
@@ -71,12 +74,25 @@ async function decide(id, from, patch) {
 }
 
 // Looks at the invoice again first: the rent may have been paid since the page loaded.
-export async function approveNudge(nudge, text) {
+async function stillStands(nudge, status) {
   const now = (await syncNudges()).nudges.find(n => n.id === nudge.id)
-  if (now?.status !== 'pending' || now.body !== nudge.body || now.email !== nudge.email) throw new Error(GONE)
+  const same = now && ['body', 'edited_body', 'email', 'phone'].every(k => now[k] === nudge[k])
+  if (!same || now.status !== status) throw new Error(GONE)
+}
+
+export async function approveNudge(nudge, text) {
+  await stillStands(nudge, 'pending')
   await decide(nudge.id, 'pending', { status: 'approved', edited_body: text === nudge.body ? null : text })
 }
+
+// Before the text leaves the page. Opening or copying isn't sending, but he may
+// send it from there, so it is written down first.
+export async function takeNudge(nudge) {
+  await stillStands(nudge, 'approved')
+  const rows = must(await supabase.from('rent_nudges').update({ opened_at: new Date().toISOString() })
+    .eq('id', nudge.id).eq('status', 'approved').select('id'))
+  if (!rows.length) throw new Error(GONE)
+}
+
 export const skipNudge = n => decide(n.id, n.status, { status: 'skipped' })
 export const markNudgeSent = n => decide(n.id, 'approved', { status: 'sent' })
-export const noteNudgeOpened = async n =>
-  must(await supabase.from('rent_nudges').update({ opened_at: new Date().toISOString() }).eq('id', n.id).eq('status', 'approved'))

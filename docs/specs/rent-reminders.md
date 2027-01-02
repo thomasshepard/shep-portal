@@ -12,14 +12,16 @@ This is the reminder half of PR #113, brought onto current `main`.
 - Paid by check: mark the invoice paid in Stripe ("Paid outside of Stripe"), or type a part payment into **Amount Paid**. For a tenant who always pays by check, switch reminders off under **Reminders by tenant**.
 - One friendly and one firm reminder per rent invoice, ever. The database refuses a second one.
 - The firm notice names the late fee only when the unit has grace days, a fee and a cap. It uses the same terms and dates as the late fee drafts (#127).
-- Drafts are made and checked when the Rent tab opens or comes back into view. There is no background job.
+- Drafts are made and checked when the Rent tab opens or comes back into view. The rent is checked again when you approve, open or copy one. There is no background job.
+- Opening or copying a reminder is written down, because it may have gone out from there. It is never offered as new again.
+- Holidays aren't worked out. If the last grace day was a holiday, wait a day before a notice that names a late fee.
 
 ## Setup
 
 1. Run `supabase/migrations/20270102120000_rent_nudges.sql` in the Supabase SQL editor. Until then the card says it isn't set up.
 2. In the Rent tab, switch off anyone who pays by check.
 
-No function to deploy and no new keys.
+No new keys, and the reminders need no function. This branch also fixes the 10% late fee cap that was read as 0.1%, and the Sunday grace rule. The Rent tab's own table shows those only after `rent-invoices` is redeployed.
 
 ## What automatic sending would take
 

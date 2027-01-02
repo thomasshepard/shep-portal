@@ -39,7 +39,7 @@ function visit(w, today, seen = w.table) {
   }
   for (const { id, from, patch } of update) {
     const n = w.table.find(x => x.id === id)
-    if (n.status === from) Object.assign(n, patch)
+    if (n.status === from && !(patch.status === 'pending' && n.opened_at)) Object.assign(n, patch)
   }
   return waiting(w)
 }
@@ -149,6 +149,18 @@ describe('paid', () => {
     assert.equal(visit(w, '2027-01-23').length, 1)
     w.invoices[1].fields.Status = 'paid'
     assert.equal(visit(w, '2027-01-24').length, 0)
+  })
+})
+
+describe('two tabs sent the same rent, so it has two Airtable rows', () => {
+  const twin = more => world(w => w.invoices.push(rec('recInv2', { ...inv(w), ...more })))
+
+  test('one row stayed a draft: the reminder still comes', () => {
+    assert.equal(visit(twin({ Status: 'draft' }), '2027-01-23').length, 1)
+  })
+
+  test('the invoice is voided and only one row hears of it: no reminder', () => {
+    assert.equal(visit(twin({ Status: 'void' }), '2027-01-23').length, 0)
   })
 })
 
@@ -299,6 +311,25 @@ describe('never the same reminder twice', () => {
     inv(w)['Amount Paid'] = 800
     visit(w, '2027-01-24', stale)
     assert.equal(w.table[0].status, 'sent')
+  })
+
+  test('the plan itself never asks for a reminder that is already saved', () => {
+    const w = world()
+    visit(w, '2027-01-23')
+    for (const status of ['pending', 'approved', 'sent', 'skipped', 'cancelled', 'closed']) {
+      w.table[0].status = status
+      assert.deepEqual(planNudges({ ...w, existing: w.table, today: '2027-01-24' }).create, [], status)
+    }
+  })
+
+  test('he opens the email while another look is already running: it does not start over', () => {
+    const w = world(x => { x.units[0].fields['Grace Period Days'] = 7 })
+    visit(w, '2027-01-25')
+    decide(w, 'approved')
+    const before = structuredClone(w.table)
+    w.table[0].opened_at = '2027-01-27T15:00:00Z'
+    visit(w, '2027-01-27', before)
+    assert.equal(w.table[0].status, 'approved')
   })
 
   test('voided and sent again for the same due date: it does not start over', () => {
