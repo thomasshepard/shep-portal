@@ -16,8 +16,8 @@ const data = (over = {}) => ({
   ],
   tenants: [rec('recDillan', { Name: 'Dillan', Email: 'd@example.com', 'Stripe Customer ID': 'cus_x' })],
   units: [
-    rec('recUnitK', { Property: ['recPropK'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 10 }),
-    rec('recUnitD', { Property: ['recPropD'], 'Grace Period Days': 5, 'Late Fee Amount': 96, 'Late Fee Cap Percent': 10 }),
+    rec('recUnitK', { Property: ['recPropK'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 0.1 }),
+    rec('recUnitD', { Property: ['recPropD'], 'Grace Period Days': 5, 'Late Fee Amount': 96, 'Late Fee Cap Percent': 0.1 }),
     rec('recUnitN', { Property: ['recPropK'] })
   ],
   properties: [
@@ -28,6 +28,7 @@ const data = (over = {}) => ({
   ...over
 })
 
+// Airtable returns percent fields as fractions: 10% comes back as 0.1.
 describe('lease-driven preview', () => {
   test('helpers', () => {
     assert.equal(dueDayFromStartDate('2026-06-19'), 19)

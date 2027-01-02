@@ -64,9 +64,9 @@ function fixture() {
       rec('recDyerPayer00001', { Name: 'Dyer Payer', Email: 'dyer@example.com' }),
     ],
     units: [
-      rec('recUnit182000001', { Property: ['recProp182000001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 10 }),
-      rec('recUnitKing00001', { Property: ['recPropKing00001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 10 }),
-      rec('recUnitDyer00001', { Property: ['recPropDyer00001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 10 }),
+      rec('recUnit182000001', { Property: ['recProp182000001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 0.1 }),
+      rec('recUnitKing00001', { Property: ['recPropKing00001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 0.1 }),
+      rec('recUnitDyer00001', { Property: ['recPropDyer00001'], 'Grace Period Days': 5, 'Late Fee Amount': 55, 'Late Fee Cap Percent': 0.1 }),
     ],
     properties: [
       rec('recProp182000001', { Address: '182 Virginia St Cookeville TN', 'Stripe Account': 'East Meadow Properties' }),
@@ -383,7 +383,7 @@ describe('T4 late rent (5-day grace, $55 fee, 10% cap)', () => {
   })
 
   test('due date is grace day 1: due the 23rd, late after the 27th (fee date the 28th)', () => {
-    assert.equal(lateFeeDate('2026-12-23', 5), '2026-12-28')
+    assert.equal(lateFeeDate('2026-11-23', 5), '2026-11-28')
     assert.equal(lateFeeDate('2026-12-24', 5), '2026-12-29')
   })
 

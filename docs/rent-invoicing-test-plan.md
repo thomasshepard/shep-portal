@@ -45,7 +45,7 @@ The automated count today: 53 passing scenario tests and 10 to-do (phase 2 or sm
 - **Webhook API version (T11).** The code finds the invoice for `payment_intent.processing` and `charge.refunded` through an `invoice` field that Stripe removed from those objects in API 2025-03-31.basil. If the webhook endpoint is made on a newer version, `processing` and `refunded` are silently ignored (paid, failed and disputed still work). So when you make the endpoints, pick API version 2024-12-18.acacia, the version the code uses. Updating the code for newer versions is a phase 2 item.
 - **Leftover test invoices block real ones (T12).** The TEST billing row is on the real 182 Virginia lease. Its test invoice counts as "this lease is billed for that due date", so the real invoice for the same date won't show until the test row in Lease Invoice is set to `void`. Step 14 covers this.
 - **Address on the 182 Virginia invoice.** The 182 Virginia rental unit links to the property record "188 Virginia St Cookeville TN", so the Stripe invoice will say "Rent for 188 Virginia St Cookeville TN". Worth fixing in Airtable before the first live invoice to Tristan and Katelyn.
-- **Late-rent text drafts (PR #113) aren't on `main`.** #113 was merged into the `feature/rent-autopilot-step1` branch after #100 had already merged, so its code (`rentNudges.js`, the nudges panel, migration `20261220120000_rent_nudges.sql`) never reached `main`.
+- **Late rent reminder drafts (from PR #113)** are described in `docs/specs/rent-reminders.md`.
 - **Payment plan wording.** Each 589 Dyer installment reads "Your share of December rent, 589 Dyer Cemetery Rd ($475.00 of $950.00)". Fine, but it reads like a split between roommates.
 
 ## 2. Live run in Stripe test mode (Thomas, by hand)
