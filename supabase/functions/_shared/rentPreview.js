@@ -10,7 +10,7 @@ import {
   fmtUsd
 } from './rentMath.js'
 import { checkAlreadyBilled } from './rentBilled.js'
-import { leaseTerms, leaseNextDue, lateFeeDate, lateFeeCents } from './rentLease.js'
+import { leaseTerms, leaseNextDue, lateFeeDate, lateFeeCents, unitLateTerms } from './rentLease.js'
 
 export function buildPreview(data, today) {
   const leaseMap = new Map(data.leases.map(r => [r.id, r]))
@@ -250,6 +250,8 @@ export function buildPreview(data, today) {
         }
       }
 
+      const late = unitLateTerms(unitMap.get(unitId), row)
+
       // Rent for this due date may have gone out under another Run Key: from the
       // lease itself, or from a billing row that was since replaced or edited.
       const terms = {
@@ -289,6 +291,9 @@ export function buildPreview(data, today) {
         lines: outputLines,
         paymentMethods: paymentMethodTypes(f['Payment Methods']),
         sendDaysBefore: rawSend ?? 10,
+        graceDays: late.grace,
+        lateFeeDate: late.grace !== null ? lateFeeDate(dueDate, late.grace) : null,
+        lateFeeCents: lateFeeCents(cents, late.flatFee, late.capPct),
         problems,
         warnings,
         resumeDraftId

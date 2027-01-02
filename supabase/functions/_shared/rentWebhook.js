@@ -132,7 +132,9 @@ export async function handleRentEvent(event, account, deps, now = new Date()) {
 
   if (
     (currentStatus === 'paid' && (newStatus === 'open' || newStatus === 'processing')) ||
-    (currentStatus === 'processing' && newStatus === 'open')
+    (currentStatus === 'processing' && newStatus === 'open') ||
+    // Emailing a late invoice again doesn't make it on time.
+    (currentStatus === 'Past Due' && newStatus === 'open')
   ) {
     newStatus = currentStatus
   }

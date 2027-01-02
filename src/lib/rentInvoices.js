@@ -99,6 +99,8 @@ export async function fetchOpenLeaseInvoices() {
       return status !== 'paid' && status !== 'void'
     })
     .filter(r => r.fields[LEASE_INVOICE_FIELDS.runKey])
+    // Late fee drafts wait in their own card (LateFeesCard), with Send and Skip.
+    .filter(r => !(r.fields[LEASE_INVOICE_FIELDS.kind] === 'Late fee' && r.fields[LEASE_INVOICE_FIELDS.status] === 'draft'))
     .sort((a, b) => {
       const da = a.fields[LEASE_INVOICE_FIELDS.dueDate]
       const db = b.fields[LEASE_INVOICE_FIELDS.dueDate]
@@ -132,4 +134,17 @@ export function previewRentInvoices() {
 // acceptedWarnings: keys of the warnings that were on screen when Send was confirmed.
 export function sendRentInvoices(runKeys, expectedCents, acceptedWarnings = []) {
   return callRentInvoices({ action: 'send', runKeys, expectedCents, acceptedWarnings })
+}
+
+// Marks late rent Past Due and drafts late fees (Airtable only, sends nothing).
+export function checkLateRent() {
+  return callRentInvoices({ action: 'daily' })
+}
+
+export function sendLateFee(runKey, expectedCents) {
+  return callRentInvoices({ action: 'late-fee-send', runKey, expectedCents })
+}
+
+export function skipLateFee(runKey) {
+  return callRentInvoices({ action: 'late-fee-skip', runKey })
 }

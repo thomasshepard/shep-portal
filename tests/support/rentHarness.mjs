@@ -27,6 +27,7 @@ const LI_NAMES = {
   [LI.failureReason]: 'Failure Reason',
   [LI.hostedUrl]: 'Stripe Hosted URL',
   [LI.pdfUrl]: 'Stripe PDF URL',
+  [LI.notes]: 'Notes',
   [LI_EXTRA.amountPaid]: 'Amount Paid',
   [LI_EXTRA.paidDate]: 'Paid Date',
   [LI_EXTRA.lastWebhookEvent]: 'Last Webhook Event',
@@ -91,6 +92,11 @@ export class FakeAirtable {
     return this.data.invoices.find(r => r.fields['Run Key'] === runKey) || null
   }
 
+  // Every row with this Run Key, as rent-invoices reads them back before a write.
+  async invoicesByRunKey(runKey) {
+    return structuredClone(this.data.invoices.filter(r => r.fields['Run Key'] === runKey))
+  }
+
   // Deps shape the stripe-rent-webhook function builds around Airtable.
   webhookDeps(stripeByAccount, account) {
     return {
@@ -117,17 +123,20 @@ export class FakeAirtable {
 
 // A minimal, stateful Stripe stand-in for one account. It only implements the
 // calls rentSend.js makes, and honours idempotency keys the way Stripe does
-// (same key + same call = same object back, nothing new made).
+// (same key + same call = same object back, nothing new made; same key with
+// different params = an error).
 export class FakeStripe {
   constructor(account) {
     this.account = account
     this.customers_ = new Map()
     this.invoices_ = new Map()
     this.charges_ = new Map()
+    this.intents_ = new Map()
     this.items = []
     this.idem = new Map()
     this.calls = []
     this.n = 1
+    this.nowSec = 0 // set it to make past due dates fail, as Stripe does
     this.searchIndexLags = false // true = search can't see invoices yet (Stripe search lag)
     const self = this
 
@@ -142,7 +151,7 @@ export class FakeStripe {
         self.calls.push('customers.list')
         return { data: [...self.customers_.values()].filter(c => c.email === email).slice(0, 1) }
       },
-      create: async (params, opts) => self.once('customers.create', opts, () => {
+      create: async (params, opts) => self.once('customers.create', params, opts, () => {
         const c = { id: `cus_${self.account}_${self.n++}`, ...params }
         self.customers_.set(c.id, c)
         return c
@@ -156,7 +165,7 @@ export class FakeStripe {
         const m = query.match(/metadata\['run_key'\]:'([^']+)'/)
         return { data: [...self.invoices_.values()].filter(i => i.metadata.run_key === m?.[1]) }
       },
-      create: async (params, opts) => self.once('invoices.create', opts, () => {
+      create: async (params, opts) => self.once('invoices.create', params, opts, () => {
         if (!self.customers_.has(params.customer)) throw new Error(`No such customer in ${self.account}: ${params.customer}`)
         const id = `in_${self.account}_${self.n++}`
         const inv = {
@@ -178,13 +187,28 @@ export class FakeStripe {
         self.calls.push('invoices.retrieve')
         const inv = self.invoices_.get(id)
         if (!inv) { const e = new Error(`No such invoice: '${id}'`); e.statusCode = 404; throw e }
-        return { ...inv }
+        return { ...inv, amount_remaining: inv.total - inv.amount_paid - (inv.credited || 0) }
+      },
+      update: async (id, params) => {
+        self.calls.push('invoices.update')
+        const inv = self.invoices_.get(id)
+        if (inv.status !== 'draft') throw new Error('Finalized invoices cannot be edited')
+        return { ...Object.assign(inv, params) }
+      },
+      del: async id => {
+        self.calls.push('invoices.del')
+        if (self.invoices_.get(id)?.status !== 'draft') throw new Error('Only drafts can be deleted')
+        self.invoices_.delete(id)
+        return { id, deleted: true }
       },
       finalizeInvoice: async id => {
         self.calls.push('invoices.finalizeInvoice')
         const inv = self.invoices_.get(id)
         if (inv.status !== 'draft') throw new Error('Invoice is not a draft')
+        if (inv.due_date <= self.nowSec) throw new Error('due_date must be in the future')
         inv.status = 'open'
+        inv.payment_intent = `pi_${self.n++}`
+        self.intents_.set(inv.payment_intent, { id: inv.payment_intent, status: 'requires_payment_method' })
         return { ...inv }
       },
       sendInvoice: async id => {
@@ -192,12 +216,13 @@ export class FakeStripe {
         const inv = self.invoices_.get(id)
         if (inv.status !== 'open') throw new Error('Only open invoices can be sent')
         inv.sent = true
+        inv.emails = (inv.emails || 0) + 1
         return { ...inv }
       },
     }
 
     this.invoiceItems = {
-      create: async (params, opts) => self.once('invoiceItems.create', opts, () => {
+      create: async (params, opts) => self.once('invoiceItems.create', params, opts, () => {
         const inv = self.invoices_.get(params.invoice)
         if (!inv || inv.status !== 'draft') throw new Error('Items can only go on a draft invoice')
         if (inv.customer !== params.customer) throw new Error('Item customer does not match invoice')
@@ -206,6 +231,13 @@ export class FakeStripe {
         self.items.push(item)
         return item
       }),
+    }
+
+    this.paymentIntents = {
+      retrieve: async id => {
+        self.calls.push('paymentIntents.retrieve')
+        return { ...self.intents_.get(id) }
+      },
     }
 
     this.charges = {
@@ -218,12 +250,16 @@ export class FakeStripe {
     }
   }
 
-  once(name, opts, make) {
+  once(name, params, opts, make) {
     this.calls.push(name)
     const key = opts?.idempotencyKey
-    if (key && this.idem.has(`${name}:${key}`)) return { ...this.idem.get(`${name}:${key}`) }
+    const seen = key && this.idem.get(`${name}:${key}`)
+    if (seen) {
+      if (seen.params !== JSON.stringify(params)) throw new Error('Keys for idempotent requests can only be used with the same parameters they were first used with')
+      return { ...seen.out }
+    }
     const out = make()
-    if (key) this.idem.set(`${name}:${key}`, out)
+    if (key) this.idem.set(`${name}:${key}`, { out: { ...out }, params: JSON.stringify(params) })
     return { ...out }
   }
 
@@ -244,6 +280,16 @@ export class FakeStripe {
   // and later do, to show what happens if the webhook endpoint is on a newer version.
   event(type, object, created = 1767000000) {
     return { id: `evt_${this.n++}`, object: 'event', type, created, data: { object } }
+  }
+
+  // Tenant starts a bank payment. Stripe knows right away; Airtable only after the event.
+  startBankPayment(invoiceId) {
+    this.intents_.get(this.invoices_.get(invoiceId).payment_intent).status = 'processing'
+  }
+
+  // Money that arrived for only part of the invoice.
+  payPart(invoiceId, cents) {
+    this.invoices_.get(invoiceId).amount_paid += cents
   }
 
   processing(invoiceId, { basil = false } = {}) {

@@ -30,7 +30,7 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0
 }
 
-function hasValidCronKey(req: Request): boolean {
+export function hasValidCronKey(req: Request): boolean {
   const given = req.headers.get('x-cron-key') || ''
   return !!given && configuredKeys().some((k) => safeEqual(given, k))
 }
