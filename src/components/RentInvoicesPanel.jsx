@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 import LoadingSpinner from './LoadingSpinner'
 import { previewRentInvoices, sendRentInvoices, fetchOpenLeaseInvoices, showDates, LEASE_INVOICE_FIELDS } from '../lib/rentInvoices'
 import { fmtCurrency, fmtDate } from '../lib/airtable'
+import RentNudgesPanel from './RentNudgesPanel'
 
 const STATUS_CHIP = {
   open: 'bg-blue-100 text-blue-700',
@@ -167,6 +168,7 @@ export default function RentInvoicesPanel() {
 
   return (
     <div className="space-y-6">
+      <RentNudgesPanel />
       <ReadinessTable leases={preview?.readiness} />
 
       {/* Section 1: Due to go out */}
